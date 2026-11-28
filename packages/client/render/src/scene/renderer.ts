@@ -1,0 +1,277 @@
+/**
+ * createRenderer (R-1…R-4): the three.js scene for a match.
+ * Renders only what the world and snapshots say; never decides game state and never reads input.
+ */
+import * as THREE from "three";
+import { BlockType, CHUNK_SIZE, parseChunkKey, type GameEvent, type IWorld, type PlayerState, type Vec3 } from "@cb/shared";
+import { DEFAULT_FOLLOW, followOffset, smoothFactor, type FollowCameraOptions } from "../camera.js";
+import { PlayerInterpolator } from "../interp.js";
+import { WorldChangeTracker } from "../tracker.js";
+import { Characters } from "./characters.js";
+import { ChunkMeshes } from "./chunks.js";
+import { Effects } from "./effects.js";
+import { createEnvironment } from "./environment.js";
+import { makeCrackAtlas } from "./textures.js";
+
+export interface RendererOptions {
+  /** Max dirty chunks remeshed per frame (the first build is unlimited). Default 4. */
+  maxRemeshPerFrame?: number;
+  /** Remote-player interpolation delay. Default 100 ms. */
+  interpolationDelayMs?: number;
+  /** Sun shadows. Default true. */
+  shadows?: boolean;
+  /** Device pixel ratio cap. Default min(devicePixelRatio, 2). */
+  pixelRatio?: number;
+  /** Camera tuning. */
+  camera?: Partial<FollowCameraOptions>;
+  /** Max break puffs spawned per frame (big explosions). Default 48. */
+  maxPuffsPerFrame?: number;
+}
+
+export interface RenderStats {
+  chunks: number;
+  lastRemeshMs: number;
+  dirtyChunks: number;
+  crumbling: number;
+  drawCalls: number;
+  triangles: number;
+}
+
+export interface GameRenderer {
+  readonly canvas: HTMLCanvasElement;
+  /**
+   * Feed a player snapshot (call when a snapshot arrives, ~20 Hz). Remote players are interpolated
+   * `interpolationDelayMs` behind; `localId` is drawn from the newest state un-delayed.
+   */
+  setPlayers(players: readonly PlayerState[], localId: string | null): void;
+  /** Optional per-frame override for the local player's drawn state (client-side prediction). */
+  setLocalPlayer(state: PlayerState | null): void;
+  /** Server GameEvent → VFX (explosion flash/shockwave/debris, punch impact, knockout feathers). */
+  onEvent(event: GameEvent): void;
+  /** Camera look from the input package. yaw 0 = toward -Z, pitch > 0 = look up. */
+  setLook(yaw: number, pitch: number): void;
+  /** Camera target used when there is no local player (lobby, spectating, demo). null = auto. */
+  setFocus(pos: Vec3 | null): void;
+  /** Rebuild every chunk. Call after world.loadIsland() (also auto-detected when islandId changes). */
+  reloadWorld(): void;
+  /** Advance animations/VFX and draw one frame. */
+  frame(dtMs: number): void;
+  /** Re-read the parent element size (also done automatically via ResizeObserver). */
+  resize(): void;
+  stats(): RenderStats;
+  dispose(): void;
+}
+
+export function createRenderer(parent: HTMLElement, world: IWorld, opts: RendererOptions = {}): GameRenderer {
+  const maxRemesh = opts.maxRemeshPerFrame ?? 4;
+  const maxPuffs = opts.maxPuffsPerFrame ?? 48;
+  const camOpts: FollowCameraOptions = { ...DEFAULT_FOLLOW, ...opts.camera };
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+  renderer.setPixelRatio(opts.pixelRatio ?? Math.min(globalThis.devicePixelRatio || 1, 2));
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.shadowMap.enabled = opts.shadows ?? true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  const canvas = renderer.domElement;
+  canvas.style.display = "block";
+  canvas.style.width = "100%";
+  canvas.style.height = "100%";
+  canvas.style.touchAction = "none";
+  parent.appendChild(canvas);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 2000);
+  const env = createEnvironment(scene);
+  const atlas = makeCrackAtlas();
+
+  const tracker = new WorldChangeTracker(world);
+  const chunks = new ChunkMeshes(world, tracker, atlas);
+  scene.add(chunks.group);
+  const effects = new Effects(atlas);
+  scene.add(effects.group);
+  const characters = new Characters();
+  scene.add(characters.group);
+
+  const interp = new PlayerInterpolator(opts.interpolationDelayMs ?? 100);
+  let localId: string | null = null;
+  let localOverride: PlayerState | null = null;
+  let lastPlayers: readonly PlayerState[] | null = null;
+
+  let time = 0;
+  let yaw = 0;
+  let pitch = -0.2;
+  let focusOverride: Vec3 | null = null;
+  let autoFocus = computeAutoFocus(world);
+  let islandId = world.islandId;
+  let firstBuild = true;
+  const target = new THREE.Vector3(autoFocus[0], autoFocus[1], autoFocus[2]);
+  let targetInit = false;
+  const tmp = new THREE.Vector3();
+  const shakeSeed = { t: 0 };
+
+  function resize(): void {
+    const w = parent.clientWidth || globalThis.innerWidth || 800;
+    const h = parent.clientHeight || globalThis.innerHeight || 600;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  }
+  resize();
+  const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => resize()) : null;
+  ro?.observe(parent);
+
+  function reloadWorld(): void {
+    tracker.reset();
+    islandId = world.islandId;
+    autoFocus = computeAutoFocus(world);
+    firstBuild = true;
+  }
+
+  function addTrauma(amount: number, at?: THREE.Vector3): void {
+    const falloff = at ? Math.max(0, 1 - at.distanceTo(target) / 30) : 1;
+    effects.trauma = Math.min(1, effects.trauma + amount * falloff);
+  }
+
+  function onEvent(e: GameEvent): void {
+    switch (e.kind) {
+      case "explosion": {
+        const [x, y, z] = e.pos;
+        effects.explosion(x, y, z, e.radius);
+        addTrauma(0.7, tmp.set(x, y, z));
+        break;
+      }
+      case "punchHit": {
+        const p = characters.positionOf(e.victimId, tmp);
+        if (p) effects.impact(p.x, p.y, p.z);
+        if (e.victimId === localId || e.attackerId === localId) addTrauma(0.25);
+        break;
+      }
+      case "knockout": {
+        const p = characters.positionOf(e.victimId, tmp);
+        if (p) effects.feathers(p.x, p.y, p.z);
+        if (e.victimId === localId) addTrauma(0.4);
+        break;
+      }
+      case "announce":
+        break; // UI's job
+    }
+  }
+
+  function frame(dtMsRaw: number): void {
+    const dtMs = Math.max(0, Math.min(100, Number.isFinite(dtMsRaw) ? dtMsRaw : 0));
+    time += dtMs;
+    if (world.islandId !== islandId) reloadWorld();
+
+    // Block changes → break puffs (the tracker knows what each block was before it became Air).
+    let puffs = 0;
+    for (const c of tracker.drainChanges()) {
+      if (c.type === BlockType.Air && c.prevType !== BlockType.Air && puffs < maxPuffs) {
+        effects.breakPuff(c.x, c.y, c.z, c.prevType);
+        puffs++;
+      }
+    }
+    chunks.update(firstBuild ? Infinity : maxRemesh);
+    firstBuild = false;
+    effects.updateCrumbling(tracker.crumbling);
+
+    // Players.
+    const drawn = interp.sample(time, localId);
+    if (localOverride && localId) {
+      const i = drawn.findIndex((p) => p.state.id === localId);
+      const entry = { state: localOverride, pos: [...localOverride.pos] as Vec3, yaw: localOverride.yaw };
+      if (i >= 0) drawn[i] = entry;
+      else drawn.push(entry);
+    }
+    characters.update(drawn, localId, dtMs);
+
+    // Camera follow.
+    const me = localId ? drawn.find((p) => p.state.id === localId) : undefined;
+    const f: Vec3 = me && me.state.status === "alive" ? [me.pos[0], me.pos[1] + camOpts.targetHeight, me.pos[2]] : (focusOverride ?? autoFocus);
+    if (!targetInit) {
+      target.set(f[0], f[1], f[2]);
+      targetInit = true;
+    } else {
+      target.lerp(tmp.set(f[0], f[1], f[2]), smoothFactor(camOpts.followRate, dtMs));
+    }
+    const off = followOffset(yaw, pitch, camOpts);
+    camera.position.set(target.x + off[0], target.y + off[1], target.z + off[2]);
+    camera.lookAt(target);
+    if (effects.trauma > 0) {
+      shakeSeed.t += dtMs;
+      const s = effects.trauma * effects.trauma * 0.35;
+      const t = shakeSeed.t * 0.05;
+      camera.position.x += Math.sin(t * 3.1) * s;
+      camera.position.y += Math.sin(t * 4.7 + 1) * s;
+      camera.position.z += Math.cos(t * 3.7 + 2) * s;
+      effects.trauma = Math.max(0, effects.trauma - dtMs / 700);
+    }
+
+    effects.update(dtMs);
+    env.update(dtMs, camera, target);
+    renderer.render(scene, camera);
+  }
+
+  return {
+    canvas,
+    setPlayers(players, id) {
+      localId = id;
+      if (players === lastPlayers) return;
+      lastPlayers = players;
+      interp.push(players, time);
+    },
+    setLocalPlayer(state) {
+      localOverride = state;
+    },
+    onEvent,
+    setLook(y, p) {
+      if (Number.isFinite(y)) yaw = y;
+      if (Number.isFinite(p)) pitch = p;
+    },
+    setFocus(pos) {
+      focusOverride = pos ? [pos[0], pos[1], pos[2]] : null;
+    },
+    reloadWorld,
+    frame,
+    resize,
+    stats() {
+      return {
+        chunks: chunks.chunkCount,
+        lastRemeshMs: chunks.lastRemeshMs,
+        dirtyChunks: tracker.dirty.size,
+        crumbling: tracker.crumbling.size,
+        drawCalls: renderer.info.render.calls,
+        triangles: renderer.info.render.triangles,
+      };
+    },
+    dispose() {
+      ro?.disconnect();
+      tracker.dispose();
+      chunks.dispose();
+      effects.dispose();
+      characters.dispose();
+      env.dispose();
+      atlas.dispose();
+      renderer.dispose();
+      canvas.remove();
+    },
+  };
+}
+
+/** Centre-top of the occupied chunk bounds (a reasonable default camera target). */
+function computeAutoFocus(world: IWorld): Vec3 {
+  let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity, maxY = -Infinity;
+  for (const k of world.chunkKeys()) {
+    const [cx, cy, cz] = parseChunkKey(k);
+    minX = Math.min(minX, cx); maxX = Math.max(maxX, cx + 1);
+    minZ = Math.min(minZ, cz); maxZ = Math.max(maxZ, cz + 1);
+    maxY = Math.max(maxY, cy);
+  }
+  if (minX === Infinity) return [0, 4, 0];
+  // Find the highest solid block in the middle column for a nicer height.
+  const x = Math.floor(((minX + maxX) / 2) * CHUNK_SIZE), z = Math.floor(((minZ + maxZ) / 2) * CHUNK_SIZE);
+  let y = (maxY + 1) * CHUNK_SIZE;
+  const floor = (maxY - 4) * CHUNK_SIZE;
+  while (y > floor && !world.isSolid(x, y, z)) y--;
+  if (y <= floor) y = maxY * CHUNK_SIZE;
+  return [x + 0.5, Math.max(y + 1, 0) + DEFAULT_FOLLOW.targetHeight, z + 0.5];
+}
