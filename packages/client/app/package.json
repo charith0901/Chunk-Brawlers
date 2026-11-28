@@ -1,0 +1,26 @@
+{
+  "name": "@cb/client-app",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@cb/gameplay": "workspace:*",
+    "@cb/input": "workspace:*",
+    "@cb/render": "workspace:*",
+    "@cb/shared": "workspace:*",
+    "@cb/ui": "workspace:*",
+    "@cb/world": "workspace:*",
+    "@colyseus/sdk": "^0.18.10",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "vite": "^8.4.0"
+  }
+}

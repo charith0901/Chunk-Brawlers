@@ -1,0 +1,24 @@
+{
+  "name": "@cb/server",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@cb/gameplay": "workspace:*",
+    "@cb/modes": "workspace:*",
+    "@cb/shared": "workspace:*",
+    "@cb/world": "workspace:*",
+    "@colyseus/core": "^0.18.30",
+    "@colyseus/ws-transport": "^0.18.5"
+  },
+  "devDependencies": {
+    "@colyseus/sdk": "^0.18.10",
+    "tsx": "^4.23.15"
+  }
+}

@@ -1,0 +1,70 @@
+# Contracts (readable version)
+
+The source of truth is `packages/shared/src/`. If this file and the code disagree, the code wins. Tell the Architect so this file gets fixed.
+
+| File | What | Used by |
+|---|---|---|
+| `constants.ts` | Chunk size, tick rates, `CRUMBLE_MS`, `PHYSICS`, `COMBAT`, `MATCH` tuning | everyone |
+| `blocks.ts` | `BlockType`, `CrackStage`, `BLOCK_DEFS`, `stageForDamage()` | world, render, gameplay, modes, server |
+| `coords.ts` | `Vec3`, chunk/local conversions, `chunkKey()` | world, render, gameplay, server |
+| `island.ts` | `IslandJson` (RLE format), encode/decode helpers | world, server, modes |
+| `world.ts` | `IWorld` interface, `BlockDelta`, `HitCause` | world (implements), render, gameplay, modes, server |
+| `player.ts` | `PlayerState`, `InputFrame` | gameplay, server, render, input, ui, modes |
+| `protocol.ts` | `ClientMsg`, `ServerMsg`, runtime guards, `ROOM_NAME` | server, client-app, input, ui, qa |
+| `mode.ts` | `GameMode`, `ModeContext` | modes (implements), server (calls) |
+| `rng.ts` | `createRng(seed)`, the deterministic PRNG | server, modes, qa |
+| `mocks/` | `makeSampleIsland`, `fakeBlockDeltaStream`, `fakeSnapshots`, `fakeLobby`, `take` | all client agents, tests |
+
+## Blocks and destruction
+
+```
+Solid ──hit──▶ Cracked ──hit…──▶ Crumbling ──CRUMBLE_MS──▶ Air
+                (skipped when hitsToBreak = 1)  (still solid)   (TNT: explode r=2, power 3)
+```
+
+- The world stores a hidden **damage** count per block. `stageForDamage(type, damage)` gives the visible stage.
+- `hit(x,y,z,power,cause)` adds `power` damage and returns the immediate stage changes. A block that reaches Crumbling is scheduled to turn into Air. The Air transition and any TNT explosions come out of `tick(dtMs)`.
+- An explosion calls `hit` on every block within `explodeRadius` with `explodePower`. TNT caught in it chains.
+- Bedrock and Air ignore hits.
+
+### `BlockDelta`, the only block data on the wire
+`[x, y, z, type, stage]`, using integer world coordinates. `type = Air` means the block is gone (stage is then `Solid` and ignored).
+
+## Island format
+
+`IslandJson`: `size` and `origin` define a bounding box. `rle` holds `[count, type]` pairs, iterated **x fastest, then z, then y**. Also `spawns[]` and optional `markers` (for example `peak`). Use `decodeIslandRle` / `encodeIslandRle`, and never hand-roll the order.
+
+## Message flow
+
+```
+client                                   server
+  │── join {name, skin?} ──────────────────▶│
+  │◀── welcome {playerId, tick, roomCode} ──│
+  │◀── worldInit {island, deltas} ──────────│   full state once (deltas = damage already applied)
+  │◀── lobby {phase, players, hostId…} ─────│   on any lobby change
+  │── input {seq, move, yaw, buttons} ─────▶│   30 Hz
+  │◀── snapshot {tick, ackSeq, players} ────│   20 Hz; ackSeq = your last processed input
+  │◀── blockDelta {tick, changes} ──────────│   only on ticks with changes
+  │◀── event {knockout|explosion|…} ────────│   for VFX, sounds and the killfeed
+  │◀── voteOptions → (vote) → voteTally ────│
+  │◀── roundStart / modeHud / roundEnd ─────│
+  │◀── matchEnd {standings} ────────────────│
+```
+
+- Colyseus message type = the `t` field, e.g. `room.send("input", msg)` / `room.onMessage("snapshot", …)`. Send the whole object, including `t`.
+- The server runs **`isClientMsg`** on every incoming message and drops anything that fails.
+- Ground pound is not a separate input. It is `punch` while not grounded, and the server works it out.
+
+## Player state
+
+`PlayerState`: `pos` (feet), `vel`, `yaw`, `status` (`alive` / `ghost` / `spectating`), `knockback` %, `holding`, `heldBy`, `anim`, `grounded`, `skin`.
+
+**Prediction:** the client applies its own `InputFrame`s locally using the same `@cb/gameplay` step and `PHYSICS` constants. When a snapshot arrives, it rewinds to the server state, drops inputs with `seq ≤ ackSeq`, and replays the rest. Remote players are interpolated about 100 ms behind.
+
+## Game modes
+
+The server's round manager owns a `ModeContext` and calls `setup` → (`onTick`, `onPlayerFell`, `onKnockout?`)… → `isFinished` / timeout → `getPlacements`. Modes affect the game only through `ModeContext` helpers (`eliminate`, `teleport`, `addScore`, `setHud`, `announce`, `endRound`) and `ctx.world`. They never import server code.
+
+## Changing a contract
+
+Only the Architect does this. Steps: edit shared, update its header's "DEPENDED ON BY" line if needed, update this doc, run `pnpm typecheck && pnpm test`, and name the affected agents in the commit message.

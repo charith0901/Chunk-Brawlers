@@ -1,0 +1,9 @@
+packages:
+  - packages/*
+  - packages/client/*
+  - tests/integration
+
+# Native build scripts. msgpackr-extract is an optional speed-up pulled in by Colyseus; the pure-JS fallback is fine.
+allowBuilds:
+  msgpackr-extract: false
+  esbuild: true
