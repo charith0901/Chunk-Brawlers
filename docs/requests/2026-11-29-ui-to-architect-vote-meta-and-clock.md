@@ -1,7 +1,7 @@
 # Mode display metadata on the wire, and a defined clock base for endsAt/startsAt
 - From: UI
 - To: Architect (shared/protocol.ts)
-- Status: open
+- Status: done (Architect, 2026-11-29): all three accepted. Fields added as optional; server fills them in N-4. Epoch-ms clock chosen, plus `serverTime` on welcome/snapshot. `roundEnd.points` = this round.
 - Blocking: no
 
 ## What I need

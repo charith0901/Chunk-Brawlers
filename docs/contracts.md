@@ -53,6 +53,8 @@ client                                   server
 
 - Colyseus message type = the `t` field, e.g. `room.send("input", msg)` / `room.onMessage("snapshot", …)`. Send the whole object, including `t`.
 - The server runs **`isClientMsg`** on every incoming message and drops anything that fails.
+- **Clock:** `endsAt`, `startsAt` and `serverTime` are server epoch ms (`Date.now()` on the server). `welcome` and `snapshot` carry `serverTime`, so clients keep `offset = serverTime - Date.now()` and count down against `Date.now() + offset`.
+- `voteOptions.modes` and `roundStart.modeName` carry display names. `roundEnd.points` holds the points awarded **this round**, and the running totals are in `lobby.players[].points`.
 - Ground pound is not a separate input. It is `punch` while not grounded, and the server works it out.
 
 ## Player state

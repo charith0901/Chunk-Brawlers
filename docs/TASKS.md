@@ -23,9 +23,9 @@ Status: `todo` · `doing` · `review` · `done` · `blocked`. Owners update only
 | N-3 | `worldInit` + `blockDelta` broadcast wired to `IWorld` (mock until V-4) | Netcode | N-2 | late joiner receives identical world | todo |
 | I-1 | Keyboard/mouse → `InputFrame` sampler at `INPUT_RATE` | Input | P0 | unit tests with synthetic key events | done |
 | I-2 | Camera-relative move resolution + pointer-lock yaw | Input | I-1 | move vector tests, length ≤ 1 | done |
-| U-1 | Join-by-link screen (name entry, `?room=` parsing, copy link) | UI | P0 | DOM tests with happy-dom/jsdom | todo |
-| U-2 | Lobby screen from `ServerMsg.lobby` (mock `fakeLobby`) | UI | U-1 | renders players, ready state, host | todo |
-| U-3 | HUD: knockback %, timer, killfeed from `event`, `modeHud` | UI | U-2 | renders from mock messages | todo |
+| U-1 | Join-by-link screen (name entry, `?room=` parsing, copy link) | UI | P0 | DOM tests with happy-dom/jsdom | done |
+| U-2 | Lobby screen from `ServerMsg.lobby` (mock `fakeLobby`) | UI | U-1 | renders players, ready state, host | done |
+| U-3 | HUD: knockback %, timer, killfeed from `event`, `modeHud` | UI | U-2 | renders from mock messages | done |
 
 ## Phase 2: Layer two
 
@@ -46,7 +46,7 @@ Status: `todo` · `doing` · `review` · `done` · `blocked`. Owners update only
 |---|---|---|---|---|---|
 | M-1 | Round manager logic: vote → round → results → best of 5 (pure, testable) | Modes | G-2 | full fake-match test | todo |
 | M-2 | Last Block Standing + shrinking ring | Modes | M-1 | last alive wins; ring breaks edge blocks | todo |
-| N-4 | Server integrates world + gameplay + modes (authoritative) | Netcode | M-2, G-4 | — | todo |
+| N-4 | Server integrates world + gameplay + modes (authoritative); fills serverTime, voteOptions.modes, roundStart.modeName | Netcode | M-2, G-4 | — | todo |
 | A-1 | client-app wiring: net + prediction + render + input + ui | Architect | N-4, R-4, I-2, U-3 | 2 browser tabs can brawl | todo |
 | Q-1 | Bot clients (`@colyseus/sdk`), 8 bots random inputs | QA | N-3 | bots run 5 min headless | todo |
 | Q-2 | Desync checker: every bot's world hash == server's | QA | Q-1 | **8 bots, 5 min, 0 desyncs** | todo |

@@ -2,6 +2,13 @@
  * Wire protocol. JSON messages over Colyseus room.send / onMessage.
  * The message *type* string passed to room.send is the `t` field.
  * DEPENDED ON BY: server, client-app, input, ui, render, qa.
+ *
+ * CLOCK: every wire timestamp (endsAt, startsAt, serverTime) is server epoch ms (Date.now() on the server).
+ * Clients estimate offset = serverTime - Date.now() from welcome/snapshot and compare against Date.now() + offset.
+ * (ModeContext.now / elapsed are internal sim clocks and never go on the wire.)
+ *
+ * 2026-11-29: added welcome.serverTime?, snapshot.serverTime?, voteOptions.modes?, roundStart.modeName?
+ *   (all optional, additive). Affects: server (should fill them), ui (consumes). Request: ui-to-architect-vote-meta-and-clock.
  */
 import type { IslandJson } from "./island.js";
 import type { InputFrame, PlayerState } from "./player.js";
@@ -28,6 +35,13 @@ export interface LobbyPlayer {
   points: number;
 }
 
+/** Display info for a mode, copied from GameMode.name/description. */
+export interface ModeInfo {
+  id: string;
+  name: string;
+  description: string;
+}
+
 export type GameEvent =
   | { kind: "knockout"; victimId: string; byId?: string; cause: "punch" | "thrown" | "pound" | "explosion" | "fall" }
   | { kind: "explosion"; pos: [number, number, number]; radius: number }
@@ -36,19 +50,20 @@ export type GameEvent =
 
 export type ServerMsg =
   /** First message after join. */
-  | { t: "welcome"; playerId: string; tick: number; roomCode: string }
+  | { t: "welcome"; playerId: string; tick: number; roomCode: string; serverTime?: number }
   /** Full world state, sent on join and at each round start. */
   | { t: "worldInit"; islandId: string; island: IslandJson; deltas: BlockDelta[] }
   /** Incremental block changes. Small: only what changed this tick. */
   | { t: "blockDelta"; tick: number; changes: BlockDelta[] }
   /** Player states. ackSeq = last input seq processed for the *receiving* client. */
-  | { t: "snapshot"; tick: number; ackSeq: number; players: PlayerState[] }
+  | { t: "snapshot"; tick: number; ackSeq: number; players: PlayerState[]; serverTime?: number }
   | { t: "lobby"; phase: MatchPhase; players: LobbyPlayer[]; hostId: string; round: number; totalRounds: number }
-  | { t: "voteOptions"; modeIds: string[]; endsAt: number }
+  | { t: "voteOptions"; modeIds: string[]; endsAt: number; modes?: ModeInfo[] }
   | { t: "voteTally"; votes: Record<string, number> }
-  | { t: "roundStart"; modeId: string; islandId: string; startsAt: number; endsAt: number }
+  | { t: "roundStart"; modeId: string; modeName?: string; islandId: string; startsAt: number; endsAt: number }
   /** Mode-specific HUD info, e.g. { ringRadius: 12 } or { kingId: "p3", scores: {...} }. */
   | { t: "modeHud"; data: Record<string, unknown> }
+  /** points = points awarded THIS round (not running totals; totals arrive in lobby.players[].points). */
   | { t: "roundEnd"; placements: string[]; points: Record<string, number> }
   | { t: "matchEnd"; standings: Array<{ id: string; points: number }> }
   | { t: "event"; event: GameEvent };
