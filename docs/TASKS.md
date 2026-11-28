@@ -14,10 +14,10 @@ Status: `todo` · `doing` · `review` · `done` · `blocked`. Owners update only
 
 | ID | Task | Owner | Depends | Done when | Status |
 |---|---|---|---|---|---|
-| V-1 | Chunked storage + `loadIsland`/`serialize` | Voxel | P0 | island round-trips, chunk boundary tests (incl. negatives) | todo |
-| V-2 | `hit`/`tick` crack lifecycle for all block types | Voxel | V-1 | per-type tests; Crumbling→Air after `CRUMBLE_MS` | todo |
-| V-3 | TNT explosions + chain reactions, `drainExplosions` | Voxel | V-2 | chain test; no infinite loops | todo |
-| V-4 | `applyDeltas`, `onDelta`, chunk accessors; perf | Voxel | V-2 | 10k random hits < 5 ms/tick | todo |
+| V-1 | Chunked storage + `loadIsland`/`serialize` | Voxel | P0 | island round-trips, chunk boundary tests (incl. negatives) | done |
+| V-2 | `hit`/`tick` crack lifecycle for all block types | Voxel | V-1 | per-type tests; Crumbling→Air after `CRUMBLE_MS` | done |
+| V-3 | TNT explosions + chain reactions, `drainExplosions` | Voxel | V-2 | chain test; no infinite loops | done |
+| V-4 | `applyDeltas`, `onDelta`, chunk accessors; perf | Voxel | V-2 | 10k random hits < 5 ms/tick | done |
 | N-1 | Colyseus room `brawl`: join, welcome, lobby, room codes | Netcode | P0 | 2 sdk clients join the same code in a test | todo |
 | N-2 | Validate + relay input; 30 Hz tick, 20 Hz snapshot loop (stub movement) | Netcode | N-1 | bad msgs dropped; snapshot rate test | todo |
 | N-3 | `worldInit` + `blockDelta` broadcast wired to `IWorld` (mock until V-4) | Netcode | N-2 | late joiner receives identical world | todo |
