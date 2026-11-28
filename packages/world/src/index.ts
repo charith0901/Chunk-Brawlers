@@ -1,5 +1,5 @@
 /**
+ * @cb/world: the voxel world (IWorld implementation).
  * OWNER: Voxel agent. See docs/briefs/voxel.md.
- * Placeholder created in Phase 0. Replace with the real implementation.
  */
-export const PACKAGE_READY = false;
+export { VoxelWorld, createWorld } from "./voxelWorld.js";
