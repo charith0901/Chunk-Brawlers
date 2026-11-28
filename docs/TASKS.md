@@ -21,8 +21,8 @@ Status: `todo` · `doing` · `review` · `done` · `blocked`. Owners update only
 | N-1 | Colyseus room `brawl`: join, welcome, lobby, room codes | Netcode | P0 | 2 sdk clients join the same code in a test | todo |
 | N-2 | Validate + relay input; 30 Hz tick, 20 Hz snapshot loop (stub movement) | Netcode | N-1 | bad msgs dropped; snapshot rate test | todo |
 | N-3 | `worldInit` + `blockDelta` broadcast wired to `IWorld` (mock until V-4) | Netcode | N-2 | late joiner receives identical world | todo |
-| I-1 | Keyboard/mouse → `InputFrame` sampler at `INPUT_RATE` | Input | P0 | unit tests with synthetic key events | todo |
-| I-2 | Camera-relative move resolution + pointer-lock yaw | Input | I-1 | move vector tests, length ≤ 1 | todo |
+| I-1 | Keyboard/mouse → `InputFrame` sampler at `INPUT_RATE` | Input | P0 | unit tests with synthetic key events | done |
+| I-2 | Camera-relative move resolution + pointer-lock yaw | Input | I-1 | move vector tests, length ≤ 1 | done |
 | U-1 | Join-by-link screen (name entry, `?room=` parsing, copy link) | UI | P0 | DOM tests with happy-dom/jsdom | todo |
 | U-2 | Lobby screen from `ServerMsg.lobby` (mock `fakeLobby`) | UI | U-1 | renders players, ready state, host | todo |
 | U-3 | HUD: knockback %, timer, killfeed from `event`, `modeHud` | UI | U-2 | renders from mock messages | todo |
