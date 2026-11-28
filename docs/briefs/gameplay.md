@@ -10,7 +10,7 @@ GOAL (G-1…G-4): a simulation used by BOTH the server (authoritative) and the c
 - Terrain colliders: one compound or trimesh collider per chunk, built from `IWorld`. On `onDelta`, rebuild only the touched chunks. Crumbling blocks are still solid.
 - Movement: a kinematic character controller with ground accel, `airControl`, jump, one double-jump, Glass friction (`glassFriction`), and gravity from `PHYSICS`.
 - **Punch:** a cone in front of the player (with `autoAimCone` snapping), knockback = `punchBaseKnockback + target.knockback * knockbackScaling` in the facing direction plus some lift. The target's `knockback += punchDamagePercent`. If no player is hit, `world.hit` the block in front with `punchBlockPower` and cause `punch`. Cooldown applies.
-- **Grab & throw:** grab the nearest player or a loose/hit block within `grabRange`. A carried player follows the carrier and can mash to escape. Throwing launches at `throwSpeed`. A thrown block on impact does `world.hit(..., thrownBlockPower, {kind:"thrown"})`.
+- **Grab & throw:** `InputFrame.grab` is a held boolean. Detect edges in the sim: a rising edge while empty-handed grabs, and a rising edge while holding throws. grab the nearest player or a loose/hit block within `grabRange`. A carried player follows the carrier and can mash to escape. Throwing launches at `throwSpeed`. A thrown block on impact does `world.hit(..., thrownBlockPower, {kind:"thrown"})`.
 - Events returned from `step`: punchHit, grabbed, thrown, fell (pos.y < `FALL_Y`), with attacker attribution, so modes can credit knockouts.
 - Determinism: the same inputs give the same states (no Math.random, fixed step).
 
