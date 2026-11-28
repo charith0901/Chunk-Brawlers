@@ -1,7 +1,7 @@
 # Document the join handshake and room-code options in contracts.md
 - From: Netcode
 - To: Architect
-- Status: open
+- Status: done (Architect, 2026-11-29): added as "Joining a room (handshake)" in docs/contracts.md.
 - Blocking: no (the server already works this way; client-app, QA bots and UI need to know)
 
 ## What I need

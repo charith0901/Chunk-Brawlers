@@ -41,7 +41,7 @@ export interface MatchOptions {
   roomCode: string;
   /** Island to load into `world`. worldInit always sends this plus the accumulated deltas. */
   island: IslandJson;
-  /** Any IWorld implementation (StubWorld now, VoxelWorld later). Match calls loadIsland on it. */
+  /** Any IWorld implementation (VoxelWorld in production, StubWorld in some tests). Match calls loadIsland on it. */
   world: IWorld;
   sink: MatchSink;
   /** Seed for match-level randomness. */
@@ -249,7 +249,7 @@ export class Match {
     this.players.set(sessionId, p);
     if (!this.hostSession) this.hostSession = sessionId;
 
-    this.sink.send(sessionId, { t: "welcome", playerId: id, tick: this.tickNum, roomCode: this.roomCode });
+    this.sink.send(sessionId, { t: "welcome", playerId: id, tick: this.tickNum, roomCode: this.roomCode, serverTime: Date.now() });
     this.sink.send(sessionId, this.worldInitMsg());
     this.broadcast(this.lobbyMsg());
   }
@@ -353,7 +353,7 @@ export class Match {
   private sendSnapshots(): void {
     const players = this.playerStates();
     for (const p of this.players.values()) {
-      this.sink.send(p.sessionId, { t: "snapshot", tick: this.tickNum, ackSeq: p.ackSeq, players });
+      this.sink.send(p.sessionId, { t: "snapshot", tick: this.tickNum, ackSeq: p.ackSeq, players, serverTime: Date.now() });
     }
   }
 

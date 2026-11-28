@@ -51,6 +51,13 @@ client                                   server
   │◀── matchEnd {standings} ────────────────│
 ```
 
+### Joining a room (handshake)
+1. **Room codes are Colyseus join options**, not a ClientMsg. The host calls `client.create("brawl", {})`, and the server picks a 4-letter code (no I/L/O) and returns it in `welcome.roomCode`. `create("brawl", { code })` asks for a specific code, and fails if that code is malformed or taken. Friends call `client.join("brawl", { code: "ABCD" })`. Everyone after a room's first connection must give the matching code.
+2. **`welcome` answers the `join` ClientMsg, not the socket connection.** The client connects, registers its `onMessage` handlers, sends `{t:"join", name}`, and then receives `welcome`, `worldInit` and `lobby`. Until it sends `join`, the connection isn't a player: it gets no snapshots, its other messages are dropped, and it's kicked after 10 s.
+3. `snapshot.ackSeq` is `-1` until the server has processed that client's first input. Client `seq` starts at 1.
+4. Player ids are `p1`, `p2`, … in join order, per room. The host is the earliest player still present.
+5. Inputs with `seq ≤` the last accepted seq are dropped. The server uses at most one input frame per tick and queues up to 8, rate-limited to 2× `INPUT_RATE`.
+
 - Colyseus message type = the `t` field, e.g. `room.send("input", msg)` / `room.onMessage("snapshot", …)`. Send the whole object, including `t`.
 - The server runs **`isClientMsg`** on every incoming message and drops anything that fails.
 - **Clock:** `endsAt`, `startsAt` and `serverTime` are server epoch ms (`Date.now()` on the server). `welcome` and `snapshot` carry `serverTime`, so clients keep `offset = serverTime - Date.now()` and count down against `Date.now() + offset`.

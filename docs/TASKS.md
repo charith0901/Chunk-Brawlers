@@ -10,7 +10,7 @@ Status: `todo` · `doing` · `review` · `done` · `blocked`. Owners update only
 | P0-2 | Shared contracts + mocks + tests | Architect | P0-1 | done |
 | P0-3 | AGENTS.md, GDD, contracts.md, briefs, this board | Architect | P0-2 | done |
 
-## Phase 1: Parallel core (run together; each needs only `shared`)
+## Phase 1: Parallel core: done 2026-11-29 (server now runs on the real VoxelWorld)
 
 | ID | Task | Owner | Depends | Done when | Status |
 |---|---|---|---|---|---|
@@ -18,9 +18,9 @@ Status: `todo` · `doing` · `review` · `done` · `blocked`. Owners update only
 | V-2 | `hit`/`tick` crack lifecycle for all block types | Voxel | V-1 | per-type tests; Crumbling→Air after `CRUMBLE_MS` | done |
 | V-3 | TNT explosions + chain reactions, `drainExplosions` | Voxel | V-2 | chain test; no infinite loops | done |
 | V-4 | `applyDeltas`, `onDelta`, chunk accessors; perf | Voxel | V-2 | 10k random hits < 5 ms/tick | done |
-| N-1 | Colyseus room `brawl`: join, welcome, lobby, room codes | Netcode | P0 | 2 sdk clients join the same code in a test | todo |
-| N-2 | Validate + relay input; 30 Hz tick, 20 Hz snapshot loop (stub movement) | Netcode | N-1 | bad msgs dropped; snapshot rate test | todo |
-| N-3 | `worldInit` + `blockDelta` broadcast wired to `IWorld` (mock until V-4) | Netcode | N-2 | late joiner receives identical world | todo |
+| N-1 | Colyseus room `brawl`: join, welcome, lobby, room codes | Netcode | P0 | 2 sdk clients join the same code in a test | done |
+| N-2 | Validate + relay input; 30 Hz tick, 20 Hz snapshot loop (stub movement) | Netcode | N-1 | bad msgs dropped; snapshot rate test | done |
+| N-3 | `worldInit` + `blockDelta` broadcast wired to `IWorld` (mock until V-4) | Netcode | N-2 | late joiner receives identical world | done |
 | I-1 | Keyboard/mouse → `InputFrame` sampler at `INPUT_RATE` | Input | P0 | unit tests with synthetic key events | done |
 | I-2 | Camera-relative move resolution + pointer-lock yaw | Input | I-1 | move vector tests, length ≤ 1 | done |
 | U-1 | Join-by-link screen (name entry, `?room=` parsing, copy link) | UI | P0 | DOM tests with happy-dom/jsdom | done |

@@ -13,9 +13,9 @@ import { MVP_MAX_PLAYERS, TICK_MS, type IWorld, type IslandJson, type ServerMsg 
 import { makeSampleIsland } from "@cb/shared/mocks";
 import { Match } from "./Match.js";
 import { RoomCodeRegistry } from "./roomCode.js";
-import { StubWorld } from "./testing/StubWorld.js";
+import { VoxelWorld } from "@cb/world";
 
-/** Builds a fresh world for a room. Swap StubWorld for VoxelWorld here once @cb/world lands. */
+/** Builds a fresh world for a room. Default: the real VoxelWorld from @cb/world (tests may inject StubWorld). */
 export type WorldFactory = () => IWorld;
 
 /** Server-side dependencies, injected through the room definition's default options. */
@@ -47,7 +47,7 @@ let fallbackCodes: RoomCodeRegistry | undefined;
 export function defaultRoomDeps(overrides: Partial<BrawlRoomDeps> = {}): BrawlRoomDeps {
   let seedCounter = 0;
   return {
-    createWorld: () => new StubWorld(),
+    createWorld: () => new VoxelWorld(),
     island: makeSampleIsland,
     codes: overrides.codes ?? new RoomCodeRegistry(Date.now() >>> 0),
     seed: () => ++seedCounter,
