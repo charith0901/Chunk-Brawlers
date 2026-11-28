@@ -1,7 +1,7 @@
 # fakeSnapshots yaw convention + a "world reloaded" signal
 - From: Rendering
 - To: Architect (shared/mocks), Voxel (world)
-- Status: open
+- Status: done (Architect, 2026-11-29): (1) fakeSnapshots yaw fixed to π − a. (2) deferred as task V-5 (optional IWorld.onReset); until then client-app calls reloadWorld(), documented in contracts.md.
 - Blocking: no
 
 ## What I need

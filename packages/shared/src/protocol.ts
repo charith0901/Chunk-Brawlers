@@ -9,7 +9,11 @@
  *
  * 2026-11-29: added welcome.serverTime?, snapshot.serverTime?, voteOptions.modes?, roundStart.modeName?
  *   (all optional, additive). Affects: server (should fill them), ui (consumes). Request: ui-to-architect-vote-meta-and-clock.
+ * 2026-11-29: added GameEvent "thrown" and "projectileEnd" (additive). Affects: server (forward from
+ *   @cb/gameplay SimEvents in N-4), render (draw arcs), ui (killfeed). Request: gameplay-to-architect-throw-events-and-tuning.
  */
+import type { BlockType } from "./blocks.js";
+import type { Vec3 } from "./coords.js";
 import type { IslandJson } from "./island.js";
 import type { InputFrame, PlayerState } from "./player.js";
 import type { BlockDelta } from "./world.js";
@@ -46,6 +50,11 @@ export type GameEvent =
   | { kind: "knockout"; victimId: string; byId?: string; cause: "punch" | "thrown" | "pound" | "explosion" | "fall" }
   | { kind: "explosion"; pos: [number, number, number]; radius: number }
   | { kind: "punchHit"; attackerId: string; victimId: string }
+  /** Something left a player's hands. Clients animate the arc: pos + vel·t + ½·PHYSICS.gravity·t² (y only).
+   *  projectileId is set for thrown blocks and matches the later projectileEnd. (@cb/gameplay's SimEvent "thrown" lacks it today; see N-4.) */
+  | { kind: "thrown"; playerId: string; projectileId?: number; blockType?: BlockType; targetId?: string; pos: Vec3; vel: Vec3 }
+  /** A thrown block landed (its impact damage arrives as blockDelta). */
+  | { kind: "projectileEnd"; projectileId: number; pos: Vec3 }
   | { kind: "announce"; text: string };
 
 export type ServerMsg =

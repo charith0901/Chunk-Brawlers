@@ -6,14 +6,17 @@
     <title>Chunk Brawlers</title>
     <style>
       html, body { margin: 0; height: 100%; background: #9fd3ff; font-family: system-ui, sans-serif; }
-      #app { position: fixed; inset: 0; }
+      #app, #ui { position: fixed; inset: 0; }
+      #ui { pointer-events: none; }
+      #log[hidden] { display: none; }
       #log { position: fixed; left: 12px; bottom: 12px; max-height: 40vh; overflow: auto; font: 12px/1.4 ui-monospace, monospace;
              background: rgba(0,0,0,.55); color: #fff; padding: 8px 10px; border-radius: 8px; white-space: pre; }
     </style>
   </head>
   <body>
     <div id="app"></div>
-    <pre id="log"></pre>
+    <div id="ui"></div>
+    <pre id="log" hidden></pre>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

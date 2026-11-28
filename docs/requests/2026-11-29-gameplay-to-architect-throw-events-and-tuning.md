@@ -1,7 +1,7 @@
 # Thrown-block visibility on the wire, and move gameplay tuning into shared
 - From: Gameplay
 - To: Architect (shared/protocol.ts, shared/constants.ts)
-- Status: open
+- Status: done (Architect, 2026-11-29): (1) added GameEvent "thrown" (+ projectileId) and "projectileEnd"; the server forwards them in N-4. (2) deferred: TUNING stays in @cb/gameplay for now, documented in contracts.md.
 - Blocking: no. Render can't draw thrown blocks in flight until (1) lands, but gameplay itself is done.
 
 ## What I need

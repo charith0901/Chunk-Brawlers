@@ -62,6 +62,9 @@ client                                   server
 - The server runs **`isClientMsg`** on every incoming message and drops anything that fails.
 - **Clock:** `endsAt`, `startsAt` and `serverTime` are server epoch ms (`Date.now()` on the server). `welcome` and `snapshot` carry `serverTime`, so clients keep `offset = serverTime - Date.now()` and count down against `Date.now() + offset`.
 - `voteOptions.modes` and `roundStart.modeName` carry display names. `roundEnd.points` holds the points awarded **this round**, and the running totals are in `lobby.players[].points`.
+- **Thrown things:** snapshots don't describe projectiles, so the server forwards `event {kind:"thrown", projectileId, pos, vel, blockType?|targetId?}` and `event {kind:"projectileEnd"}`. Clients simulate the arc locally.
+- **Reloading the world:** `IWorld.loadIsland` doesn't fire `onDelta`. After any `worldInit`, client-app must call `renderer.reloadWorld()`. Gameplay and the server must call `sim.rebuildTerrain()`.
+- **Gameplay tuning:** the values `PHYSICS`/`COMBAT` lack (ground accel, coyote time, stun, carry/escape, explosion knockback) live in `@cb/gameplay`'s `TUNING`. Server and client both import it, so prediction agrees.
 - Ground pound is not a separate input. It is `punch` while not grounded, and the server works it out.
 
 ## Player state

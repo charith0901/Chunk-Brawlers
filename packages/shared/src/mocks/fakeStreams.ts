@@ -60,7 +60,7 @@ export function* fakeSnapshots(count = 4, center: [number, number, number] = [12
         id: `p${i}`, name: `Bot ${i}`,
         pos: [center[0] + Math.cos(a) * 6, center[1] + jump, center[2] + Math.sin(a) * 6],
         vel: [-Math.sin(a) * 4.8, 0, Math.cos(a) * 4.8],
-        yaw: -a, status: "alive", knockback: (tick + i * 13) % 120,
+        yaw: Math.PI - a, status: "alive", knockback: (tick + i * 13) % 120,
         holding: { kind: "none" }, anim: jump > 0.05 ? "jump" : "run", grounded: jump <= 0.05,
         skin: `skin-${i}`,
       });
