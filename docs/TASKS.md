@@ -74,4 +74,19 @@ Batch 1 (parallel, no new mechanics; contracts: `ModeHudData`/`ModeVisuals` in s
 | M-7 | `ModeContext.blast(pos, radius)` → server knockback without the TNT trick (Meteor Shower) | Architect + Modes | M-4 | meteor impact pushes players, no TNT flash | todo |
 | A-2 | Wire touch input, `modeHud` → renderer visuals, mode registry in vote | Architect | batch 1 | 3 modes playable in browser | done |
 
-Batch 2 (needs gameplay + protocol work first): Hot Potato TNT (lit TNT carry + fuse), Bridge Rush (teams), Builder Panic (block placing + lava). Later: cosmetics/skins, knockout replay, daily challenges.
+Batch 2 (contracts: `InputFrame.place?`, optional ModeContext `blast/giveBlock/clearHolding/setInventory/getInventory/setCatchable`, `GameMode.onSimEvent` + `ModeSimEvent`, ModeVisuals `teams/flags`, ModeHudData `teamScores/inventory/fuseMs`):
+
+| ID | Task | Owner | Depends | Done when | Status |
+|---|---|---|---|---|---|
+| G-5 | Sim API for modes: giveBlock, clearHolding, catchable block types (+ `caught` event), projectileEnd carries blockType + thrower | Gameplay | B2 contracts | tests incl. catch transfers holding | todo |
+| G-6 | Block placing: `place` input, per-player inventory, placement rules, `placed` event; prediction stays consistent | Gameplay | B2 contracts | pillar-up + bridge-out tests; inventory spent | todo |
+| M-8 | Hot Potato TNT (+ island): lit TNT, fuse in modeHud, catch/pass, explosion crater + elimination | Modes | B2 contracts | round plays to a winner in tests | todo |
+| M-9 | Bridge Rush (teams, + long bridge island): flags, captures, team placements | Modes | B2 contracts | capture → team point; teams tiers | todo |
+| M-10 | Builder Panic (+ island): inventory refills, rising lava (`hazardLevel`), below-lava eliminations | Modes | B2 contracts | lava rises; placements by survival | todo |
+| M-7 | Meteor Shower uses `ctx.blast` when available (TNT trick as fallback) | Modes | B2 contracts | no TNT flash with blast | todo |
+| R-8 | Team rings + flags (carried/home), held lit-TNT sparks/glow, block-place pop | Rendering | B2 contracts | demo shows all | todo |
+| I-4 | `place` binding (F / Q) + touch "Build" button (shown when you have an inventory) | Input/UI | B2 contracts | frames carry place; tests | todo |
+| U-6 | Team scoreboard + names/colours, inventory counter, big fuse countdown | Input/UI | B2 contracts | mock HUD tests per mode | todo |
+| A-3 | Server: implement new ModeContext host APIs + forward sim events to `flow.simEvent`; client: place input, inventory to touch | Architect | G-5, G-6, M-* | 3 new modes playable | todo |
+
+Later: cosmetics/skins, knockout replay, daily challenges.

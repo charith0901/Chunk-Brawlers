@@ -48,6 +48,11 @@ export interface InputFrame {
   punch: boolean;
   grab: boolean;
   dive: boolean;
+  /**
+   * Place a block (Builder Panic; Phase 4 batch 2). Optional for backward compatibility; absent = false.
+   * Only does anything when the mode gave the player an inventory (ModeContext.setInventory).
+   */
+  place?: boolean;
 }
 
 export function emptyInput(seq = 0): InputFrame {

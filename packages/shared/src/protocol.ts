@@ -9,6 +9,7 @@
  *
  * 2026-11-29: added welcome.serverTime?, snapshot.serverTime?, voteOptions.modes?, roundStart.modeName?
  *   (all optional, additive). Affects: server (should fill them), ui (consumes). Request: ui-to-architect-vote-meta-and-clock.
+ * 2026-11-29: Phase 4 batch 2: optional InputFrame.place (Builder Panic). Affects: input, gameplay, server.
  * 2026-11-29: added GameEvent hazardWarning/hazardImpact (additive; Phase 4 Meteor Shower). Affects: modes, render.
  *   modeHud data conventions: see ModeHudData / ModeVisuals in mode.ts.
  * 2026-11-29: added worldInit.tick? (additive). Affects: server (fills), qa (orders reloads vs checkpoints).
@@ -114,7 +115,8 @@ export function isClientMsg(v: unknown): v is ClientMsg {
         Array.isArray(m) && m.length === 2 && isFiniteNum(m[0]) && isFiniteNum(m[1]) &&
         Math.hypot(m[0], m[1]) <= 1.0001 &&
         isFiniteNum(v.yaw) &&
-        isBool(v.jump) && isBool(v.punch) && isBool(v.grab) && isBool(v.dive)
+        isBool(v.jump) && isBool(v.punch) && isBool(v.grab) && isBool(v.dive) &&
+        (v.place === undefined || isBool(v.place))
       );
     }
     case "vote":

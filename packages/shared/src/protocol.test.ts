@@ -22,6 +22,14 @@ describe("isClientMsg", () => {
   });
 });
 
+describe("InputFrame.place (Phase 4 batch 2)", () => {
+  it("is optional and must be boolean when present", () => {
+    expect(isClientMsg({ t: "input", ...emptyInput(1) })).toBe(true);
+    expect(isClientMsg({ t: "input", ...emptyInput(1), place: true })).toBe(true);
+    expect(isClientMsg({ t: "input", ...emptyInput(1), place: 1 })).toBe(false);
+  });
+});
+
 describe("isServerMsg", () => {
   it("checks the tag", () => {
     expect(isServerMsg({ t: "snapshot", tick: 1, ackSeq: 0, players: [] })).toBe(true);
