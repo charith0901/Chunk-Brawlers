@@ -75,7 +75,7 @@ client                                   server
 
 ## Game modes
 
-The server's round manager owns a `ModeContext` and calls `setup` → (`onTick`, `onPlayerFell`, `onKnockout?`)… → `isFinished` / timeout → `getPlacements`. Modes affect the game only through `ModeContext` helpers (`eliminate`, `teleport`, `addScore`, `setHud`, `announce`, `endRound`) and `ctx.world`. They never import server code.
+The server's round manager owns a `ModeContext` and calls `setup` → (`onTick`, `onPlayerFell`, `onKnockout?`)… → `isFinished` / timeout → `getPlacements`. Modes may implement optional `getPlacementTiers` so tied players share points. `@cb/modes`' `MatchFlow` drives all of this: the server implements its `MatchHost` and broadcasts what `flow.drain()` returns. Modes affect the game only through `ModeContext` helpers (`eliminate`, `teleport`, `addScore`, `setHud`, `announce`, `endRound`) and `ctx.world`. They never import server code.
 
 ## Changing a contract
 

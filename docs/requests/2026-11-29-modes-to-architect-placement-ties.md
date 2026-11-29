@@ -1,7 +1,7 @@
 # Tied placements in GameMode (optional getPlacementTiers)
 - From: Modes
 - To: Architect (shared/mode.ts)
-- Status: open
+- Status: done (Architect, 2026-11-29): optional `GameMode.getPlacementTiers?` added to shared/mode.ts. The local TieredGameMode stays compatible and can be simplified later.
 - Blocking: no
 
 ## What I need

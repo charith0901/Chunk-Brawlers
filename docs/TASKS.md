@@ -46,8 +46,8 @@ Status: `todo` · `doing` · `review` · `done` · `blocked`. Owners update only
 
 | ID | Task | Owner | Depends | Done when | Status |
 |---|---|---|---|---|---|
-| M-1 | Round manager logic: vote → round → results → best of 5 (pure, testable) | Modes | G-2 | full fake-match test | todo |
-| M-2 | Last Block Standing + shrinking ring | Modes | M-1 | last alive wins; ring breaks edge blocks | todo |
+| M-1 | Round manager logic: vote → round → results → best of 5 (pure, testable) | Modes | G-2 | full fake-match test | done |
+| M-2 | Last Block Standing + shrinking ring | Modes | M-1 | last alive wins; ring breaks edge blocks | done |
 | N-4 | Server integrates world + gameplay + modes (authoritative); fills serverTime, voteOptions.modes, roundStart.modeName; forwards thrown/projectileEnd/punchHit/knockout events (needs Gameplay to add projectileId to SimEvent "thrown") | Netcode | M-2, G-4 | — | todo |
 | A-1 | client-app wiring: net + prediction + render + input + ui | Architect | N-4, R-4, I-2, U-3 | 2 browser tabs can brawl | todo |
 | Q-1 | Bot clients (`@colyseus/sdk`), 8 bots random inputs | QA | N-3 | bots run 5 min headless | todo |

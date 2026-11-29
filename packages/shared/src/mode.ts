@@ -51,8 +51,14 @@ export interface GameMode {
   /** Optional: a player was hit/knocked by another (for credit-based scoring). */
   onKnockout?(ctx: ModeContext, victimId: string, byId: string | undefined): void;
   isFinished(ctx: ModeContext): boolean;
-  /** Player ids, best first. Ties: earlier index wins. */
+  /** Player ids, best first. Ties: earlier index wins (unless getPlacementTiers is provided). */
   getPlacements(ctx: ModeContext): string[];
+  /**
+   * Optional: placements grouped into tiers, best first. Players in one tier tied and share
+   * the points of that tier's best index (e.g. two simultaneous winners both get 1st-place points).
+   * Added 2026-11-29 (Modes request placement-ties). Affects: modes, server.
+   */
+  getPlacementTiers?(ctx: ModeContext): string[][];
 }
 
 export type GameModeFactory = () => GameMode;
