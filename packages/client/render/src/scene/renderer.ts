@@ -7,11 +7,13 @@ import { BlockType, CHUNK_SIZE, parseChunkKey, type GameEvent, type IWorld, type
 import { DEFAULT_FOLLOW, followOffset, smoothFactor, type FollowCameraOptions } from "../camera.js";
 import { PlayerInterpolator } from "../interp.js";
 import { skinColors, themeBlockLinear, themeSpec, type IslandTheme } from "../palette.js";
-import { WorldChangeTracker } from "../tracker.js";
+import { detectPlacements, playerTeamColor } from "../teamfx.js";
+import { WorldChangeTracker, type BlockChange } from "../tracker.js";
 import { Characters } from "./characters.js";
 import { ChunkMeshes } from "./chunks.js";
 import { Effects } from "./effects.js";
 import { createEnvironment } from "./environment.js";
+import { FlagsLayer } from "./flags.js";
 import { ModeVisualsLayer } from "./modeVisuals.js";
 import { Hazards, Projectiles } from "./projectiles.js";
 import { makeCrackAtlas } from "./textures.js";
@@ -29,6 +31,8 @@ export interface RendererOptions {
   camera?: Partial<FollowCameraOptions>;
   /** Max break puffs spawned per frame (big explosions). Default 48. */
   maxPuffsPerFrame?: number;
+  /** Max block-placement pops per frame (R-8). Default 24. */
+  maxPopsPerFrame?: number;
 }
 
 export interface RenderStats {
@@ -67,7 +71,10 @@ export interface GameRenderer {
    * via world.serialize() (R-6).
    */
   reloadWorld(theme?: IslandTheme): void;
-  /** Mode overlays from modeHud.data.visuals (R-5): ring, zone, goal, hazardLevel. null clears them. */
+  /**
+   * Mode overlays from modeHud.data.visuals: ring, zone, goal, hazardLevel (R-5); team rings/belts and
+   * CTF flags (R-8). null clears them.
+   */
   setModeVisuals(v: ModeVisuals | null): void;
   /** Client's estimate of serverTime − Date.now() (ms), used to time hazard warnings (impactAt is server epoch ms). */
   setServerClockOffset(ms: number): void;
@@ -82,6 +89,7 @@ export interface GameRenderer {
 export function createRenderer(parent: HTMLElement, world: IWorld, opts: RendererOptions = {}): GameRenderer {
   const maxRemesh = opts.maxRemeshPerFrame ?? 4;
   const maxPuffs = opts.maxPuffsPerFrame ?? 48;
+  const maxPops = opts.maxPopsPerFrame ?? 24;
   const camOpts: FollowCameraOptions = { ...DEFAULT_FOLLOW, ...opts.camera };
 
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
@@ -110,6 +118,13 @@ export function createRenderer(parent: HTMLElement, world: IWorld, opts: Rendere
   scene.add(characters.group);
   const modeLayer = new ModeVisualsLayer();
   scene.add(modeLayer.group);
+  const flagsLayer = new FlagsLayer();
+  scene.add(flagsLayer.group);
+  let teams: ModeVisuals["teams"];
+  const placed: BlockChange[] = [];
+  characters.teamColorOf = (id) => playerTeamColor(teams, id);
+  characters.sparkSink = (x, y, z) => effects.spark(x, y, z);
+  flagsLayer.carrierRoot = (id) => characters.rootOf(id);
   const hazards = new Hazards(effects);
   scene.add(hazards.group);
   const projectiles = new Projectiles(effects, (id, out) => characters.positionOf(id, out));
@@ -227,11 +242,21 @@ export function createRenderer(parent: HTMLElement, world: IWorld, opts: Rendere
 
     // Block changes → break puffs (the tracker knows what each block was before it became Air).
     let puffs = 0;
-    for (const c of tracker.drainChanges()) {
+    const changes = tracker.drainChanges();
+    for (const c of changes) {
       if (c.type === BlockType.Air && c.prevType !== BlockType.Air && puffs < maxPuffs) {
         effects.breakPuff(c.x, c.y, c.z, c.prevType);
         puffs++;
       }
+    }
+    // Air → solid (R-8): placement pop. Never on the first build after a reload (tracker.reset drops changes too).
+    if (!firstBuild && changes.length > 0) {
+      const n = detectPlacements(changes, placed, maxPops);
+      for (let i = 0; i < n; i++) {
+        const c = placed[i]!;
+        effects.placePop(c.x, c.y, c.z, c.type);
+      }
+      placed.length = 0;
     }
     chunks.update(firstBuild ? Infinity : maxRemesh);
     firstBuild = false;
@@ -246,6 +271,7 @@ export function createRenderer(parent: HTMLElement, world: IWorld, opts: Rendere
       else drawn.push(entry);
     }
     characters.update(drawn, localId, dtMs);
+    flagsLayer.update(dtMs);
 
     // Camera follow.
     const me = localId ? drawn.find((p) => p.state.id === localId) : undefined;
@@ -299,6 +325,8 @@ export function createRenderer(parent: HTMLElement, world: IWorld, opts: Rendere
     reloadWorld,
     setModeVisuals(v) {
       modeLayer.set(v);
+      flagsLayer.set(v);
+      teams = v?.teams;
     },
     setServerClockOffset(ms) {
       if (Number.isFinite(ms)) clockOffset = ms;
@@ -325,6 +353,7 @@ export function createRenderer(parent: HTMLElement, world: IWorld, opts: Rendere
       effects.dispose();
       characters.dispose();
       modeLayer.dispose();
+      flagsLayer.dispose();
       hazards.dispose();
       projectiles.dispose();
       env.dispose();

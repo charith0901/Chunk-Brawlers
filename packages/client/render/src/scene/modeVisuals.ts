@@ -22,7 +22,7 @@ void main() {
 }`;
 
 /** Cylinder wall: bright at the base, fading up, with scrolling vertical stripes and scan lines. */
-const WALL_FRAG = /* glsl */ `
+export const WALL_FRAG = /* glsl */ `
 uniform float time;
 uniform vec3 color;
 uniform float opacity;
@@ -39,7 +39,7 @@ void main() {
 }`;
 
 /** Flat disc (zone / ground ring): glowing rim, soft fill, outward pulse, rotating stripes when contested. */
-const DISC_FRAG = /* glsl */ `
+export const DISC_FRAG = /* glsl */ `
 uniform float time;
 uniform vec3 color;
 uniform float opacity;
@@ -103,7 +103,7 @@ void main() {
   #include <colorspace_fragment>
 }`;
 
-function additive(frag: string, uniforms: Record<string, THREE.IUniform>, side: THREE.Side = THREE.DoubleSide): THREE.ShaderMaterial {
+export function additive(frag: string, uniforms: Record<string, THREE.IUniform>, side: THREE.Side = THREE.DoubleSide): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     vertexShader: UV_VERT, fragmentShader: frag, uniforms,
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side, fog: false,

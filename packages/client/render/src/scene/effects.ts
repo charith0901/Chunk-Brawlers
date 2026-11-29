@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { BlockType, CRUMBLE_MS } from "@cb/shared";
 import { CRACK_ATLAS_TILES } from "../mesher.js";
 import { BLOCK_LINEAR } from "../palette.js";
+import { POP_MS, popScale } from "../teamfx.js";
 import type { CrumblingBlock } from "../tracker.js";
 
 const tmpM = new THREE.Matrix4();
@@ -81,6 +82,10 @@ interface Blast {
 }
 
 const MAX_PARTICLES = 1500;
+/** Concurrent placement pops (R-8); the oldest is recycled beyond this. */
+const MAX_POPS = 48;
+
+interface Pop { x: number; y: number; z: number; type: BlockType; age: number }
 
 export class Effects {
   readonly group = new THREE.Group();
@@ -98,6 +103,12 @@ export class Effects {
   private particleMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
   private particles: THREE.InstancedMesh;
   private live: Particle[] = [];
+  /** Dead particles kept for reuse so steady streams (TNT sparks, trails) don't allocate. */
+  private pool: Particle[] = [];
+
+  private popMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+  private pops: THREE.InstancedMesh;
+  private popList: Pop[] = [];
 
   private blasts: Blast[] = [];
   private flashGeo = new THREE.IcosahedronGeometry(1, 2);
@@ -127,6 +138,14 @@ export class Effects {
     this.particles.setColorAt(0, tmpC.setRGB(1, 1, 1));
     this.group.add(this.particles);
     this.group.add(this.light);
+
+    this.pops = new THREE.InstancedMesh(this.particleGeo, this.popMat, MAX_POPS);
+    this.pops.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.pops.frustumCulled = false;
+    this.pops.count = 0;
+    this.pops.setColorAt(0, tmpC.setRGB(1, 1, 1));
+    for (let i = 0; i < MAX_POPS; i++) this.popList.push({ x: 0, y: 0, z: 0, type: BlockType.Air, age: POP_MS });
+    this.group.add(this.pops);
   }
 
   private rand(): number {
@@ -189,8 +208,50 @@ export class Effects {
   // ───────── particles ─────────
 
   private spawn(p: Omit<Particle, "rx" | "ry" | "spin" | "life">): void {
-    if (this.live.length >= MAX_PARTICLES) this.live.shift();
-    this.live.push({ ...p, rx: this.rand() * 6, ry: this.rand() * 6, spin: (this.rand() - 0.5) * 12, life: 0 });
+    this.emit(p.x, p.y, p.z, p.vx, p.vy, p.vz, p.maxLife, p.size, p.gravity, p.r, p.g, p.b);
+  }
+
+  /** Allocation-free particle spawn (reuses dead particles). */
+  private emit(
+    x: number, y: number, z: number, vx: number, vy: number, vz: number,
+    maxLife: number, size: number, gravity: number, r: number, g: number, b: number,
+  ): void {
+    let p: Particle | undefined;
+    if (this.live.length >= MAX_PARTICLES) p = this.live.shift();
+    else p = this.pool.pop();
+    if (!p) p = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, rx: 0, ry: 0, spin: 0, life: 0, maxLife: 1, size: 0, gravity: 0, r: 0, g: 0, b: 0 };
+    p.x = x; p.y = y; p.z = z; p.vx = vx; p.vy = vy; p.vz = vz;
+    p.maxLife = maxLife; p.size = size; p.gravity = gravity; p.r = r; p.g = g; p.b = b;
+    p.rx = this.rand() * 6; p.ry = this.rand() * 6; p.spin = (this.rand() - 0.5) * 12; p.life = 0;
+    this.live.push(p);
+  }
+
+  /** One fuse spark (held lit TNT, R-8): tiny, hot, short-lived, kicked up and out. */
+  spark(x: number, y: number, z: number): void {
+    const a = this.rand() * Math.PI * 2, sp = 0.8 + this.rand() * 1.8;
+    const hot = this.rand();
+    this.emit(
+      x, y, z, Math.cos(a) * sp, 1.5 + this.rand() * 2.5, Math.sin(a) * sp,
+      220 + this.rand() * 260, 0.05 + this.rand() * 0.05, -7,
+      3.2, 1.6 + hot * 1.4, 0.3 + hot * 0.5,
+    );
+  }
+
+  /** Block placed where there was air (R-8): a quick scale pop over the new block and a small dust puff. */
+  placePop(x: number, y: number, z: number, type: BlockType): void {
+    // Recycle the oldest pop slot.
+    let slot = this.popList[0]!;
+    for (const p of this.popList) if (p.age > slot.age) slot = p;
+    slot.x = x; slot.y = y; slot.z = z; slot.type = type; slot.age = 0;
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2 + this.rand() * 0.6;
+      const sp = 1.4 + this.rand() * 1.2;
+      this.emit(
+        x + 0.5 + Math.cos(a) * 0.45, y + 0.1, z + 0.5 + Math.sin(a) * 0.45,
+        Math.cos(a) * sp, 0.5 + this.rand() * 0.8, Math.sin(a) * sp,
+        380 + this.rand() * 200, 0.2 + this.rand() * 0.1, 0.5, 0.92, 0.9, 0.86,
+      );
+    }
   }
 
   /** Puff of block-coloured cubes when a block turns to Air. */
@@ -319,7 +380,10 @@ export class Effects {
     for (let i = 0; i < this.live.length; i++) {
       const p = this.live[i]!;
       p.life += dtMs;
-      if (p.life >= p.maxLife) continue;
+      if (p.life >= p.maxLife) {
+        this.pool.push(p);
+        continue;
+      }
       p.vy += p.gravity * dt;
       if (p.gravity > -3) { p.vx *= 1 - dt * 1.5; p.vz *= 1 - dt * 1.5; if (p.gravity < 0) p.vy = Math.max(p.vy, -1.2); }
       p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
@@ -338,6 +402,30 @@ export class Effects {
     pm.count = w;
     pm.instanceMatrix.needsUpdate = true;
     if (pm.instanceColor) pm.instanceColor.needsUpdate = true;
+
+    // Placement pops: block-coloured cube scaling in past full size, flashing white → block colour.
+    let np = 0;
+    const pal = this.palette;
+    const popM = this.pops;
+    for (const p of this.popList) {
+      if (p.age >= POP_MS) continue;
+      p.age += dtMs;
+      const t = p.age / POP_MS;
+      if (t >= 1) continue;
+      const s = popScale(t);
+      tmpV.set(p.x + 0.5, p.y + 0.5, p.z + 0.5);
+      tmpQ.identity();
+      tmpS.set(s, s, s);
+      tmpM.compose(tmpV, tmpQ, tmpS);
+      const ty = p.type * 3;
+      const fl = (1 - t) * (1 - t) * 1.4;
+      tmpC.setRGB((pal[ty] ?? 0.5) + fl, (pal[ty + 1] ?? 0.5) + fl, (pal[ty + 2] ?? 0.5) + fl);
+      popM.setMatrixAt(np, tmpM);
+      popM.setColorAt(np++, tmpC);
+    }
+    popM.count = np;
+    popM.instanceMatrix.needsUpdate = true;
+    if (popM.instanceColor) popM.instanceColor.needsUpdate = true;
 
     // Explosions: flash sphere + flat shockwave ring + point light.
     let lightI = 0;
@@ -374,6 +462,8 @@ export class Effects {
     this.crumbleMat.dispose();
     this.crumbleGlassMat.dispose();
     this.particles.dispose();
+    this.pops.dispose();
+    this.popMat.dispose();
     this.particleGeo.dispose();
     this.particleMat.dispose();
     this.flashGeo.dispose();
