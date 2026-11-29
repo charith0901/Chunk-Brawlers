@@ -20,6 +20,10 @@
  *     It explodes CRUMBLE_MS later, exactly when the crater opens, and the server's normal
  *     explosion path (world explosions → sim.applyExplosion) blasts nearby players.
  *     Disable both with `knockback: false`.
+ * Round length (M-11, configure({ timeScale })): durationMs, the first meteor, both spawn gaps and
+ * the ramp scale together, so the whole shower is time-compressed (0.6: 72 s, gaps 1.56 s → 0.39 s
+ * over 60 s; about the same number of meteors). Warning leads and crater sizes do not scale: the
+ * time to react to a shadow stays 1.5–2.5 s.
  * Round: 120 s. Placements: survivors tie for first, then reverse elimination order.
  *
  * modeHud: { status, alive }   status: "Meteors incoming!" then "Meteor shower: level N/5".
@@ -35,8 +39,8 @@ import {
   type Vec3,
 } from "@cb/shared";
 import { makeEmberFlatsIsland } from "../islands/emberFlats.js";
-import type { TieredGameMode } from "../types.js";
-import { EliminationLog, sameJson } from "./common.js";
+import type { ModeConfig, ScalableGameMode, TieredGameMode } from "../types.js";
+import { EliminationLog, sameJson, scaleMs, validTimeScale } from "./common.js";
 
 export const METEOR_ID = "meteor-shower";
 
@@ -85,12 +89,15 @@ export interface Meteor {
   impactElapsed: number;
 }
 
-export class MeteorShower implements TieredGameMode {
+export class MeteorShower implements TieredGameMode, ScalableGameMode {
   readonly id = METEOR_ID;
   readonly name = "Meteor Shower";
   readonly description = "Meteors carve holes in the island. Watch the shadows, and punch your friends into them.";
-  readonly durationMs: number;
-  readonly opts: Required<Omit<MeteorShowerOptions, "island">>;
+  durationMs: number;
+  /** Effective options (after configure's timeScale). */
+  opts: Required<Omit<MeteorShowerOptions, "island">>;
+  timeScale = 1;
+  private readonly base: Required<Omit<MeteorShowerOptions, "island">>;
   private readonly islandFn: () => IslandJson;
 
   center: Vec3 = [0, 0, 0];
@@ -108,8 +115,25 @@ export class MeteorShower implements TieredGameMode {
   constructor(opts: MeteorShowerOptions = {}) {
     const { island, ...rest } = opts;
     this.opts = { ...METEOR_DEFAULTS, ...stripUndefined(rest) };
+    this.base = { ...this.opts };
     this.durationMs = this.opts.durationMs;
     this.islandFn = island ?? (() => makeEmberFlatsIsland());
+  }
+
+  /** M-11: scale the schedule (relative to the constructor options). Call before setup. */
+  configure(opts: ModeConfig): void {
+    const s = validTimeScale(opts.timeScale);
+    const b = this.base;
+    this.timeScale = s;
+    this.opts = {
+      ...b,
+      durationMs: scaleMs(b.durationMs, s),
+      firstMeteorMs: scaleMs(b.firstMeteorMs, s),
+      intervalStartMs: scaleMs(b.intervalStartMs, s),
+      intervalEndMs: scaleMs(b.intervalEndMs, s),
+      rampMs: scaleMs(b.rampMs, s),
+    };
+    this.durationMs = this.opts.durationMs;
   }
 
   island(): IslandJson {

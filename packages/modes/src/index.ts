@@ -6,7 +6,7 @@
  *   flow.start(); flow.vote(pid, modeId); flow.playerFell(pid, byId);
  *   flow.tick(TICK_MS); for (const o of flow.drain()) ...   // broadcast msg / rebroadcast lobby
  */
-export { MatchFlow, DEFAULT_COUNTDOWN_MS, DEFAULT_MATCH_END_MS } from "./MatchFlow.js";
+export { MatchFlow, DEFAULT_COUNTDOWN_MS, DEFAULT_MATCH_END_MS, HOST_PICK_TIMEOUT_MS, MAX_TIME_SCALE, MIN_TIME_SCALE } from "./MatchFlow.js";
 export { MODE_REGISTRY, buildRegistry, modeInfo } from "./registry.js";
 export {
   LastBlockStanding,
@@ -53,5 +53,15 @@ export { makePotatoPitIsland, POTATO_ISLAND_ID } from "./islands/potatoPit.js";
 export { makeLongBridgeIsland, BRIDGE_ISLAND_ID, BRIDGE_FLAGS } from "./islands/longBridge.js";
 export { makeMagmaShelfIsland, MAGMA_ISLAND_ID } from "./islands/magmaShelf.js";
 export { validateIsland } from "./islands/validate.js";
-export { isTieredMode, type FlowOutput, type MatchFlowOptions, type MatchHost, type TieredGameMode } from "./types.js";
+export {
+  isScalableMode,
+  isTieredMode,
+  type FlowOutput,
+  type MatchFlowConfig,
+  type MatchFlowOptions,
+  type MatchHost,
+  type ModeConfig,
+  type ScalableGameMode,
+  type TieredGameMode,
+} from "./types.js";
 export { FakeMatchHost, FakeModeContext, FakePowers, makePlayer, type FakeBlast, type FakeOptions, type FakePowerCall } from "./testing.js";

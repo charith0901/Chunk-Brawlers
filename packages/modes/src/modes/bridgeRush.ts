@@ -16,6 +16,10 @@
  *   - Erosion: punches erode the bridge naturally. From 45 s the mode also cracks one random
  *     surface block of the middle third of the bridge (power 1, cause "mode") every 3 s.
  *   - First team to 3 captures wins; otherwise the round ends at 180 s.
+ *   - Round length (M-11, configure({ timeScale })): durationMs and the erosion start scale (0.6:
+ *     108 s cap, erosion from 27 s). 3 captures to win does NOT scale: a capture run is ~15-25 s,
+ *     so 3 still fit in 108 s, and a timeout ranks by captures (or a draw). The crack interval
+ *     and respawn delay stay.
  *   - Placements: winning team as one tier, then the other team; a draw is one tier for all.
  *
  * modeHud (sent whenever anything changes; carried flags move with their carrier):
@@ -34,8 +38,8 @@ import {
   type Vec3,
 } from "@cb/shared";
 import { BRIDGE_FLAGS, BRIDGE_TOP_Y, BRIDGE_WIDTH_Z, BRIDGE_X0, BRIDGE_X1, makeLongBridgeIsland } from "../islands/longBridge.js";
-import type { TieredGameMode } from "../types.js";
-import { distXZ, participantIds, sameJson, stripUndefined } from "./common.js";
+import type { ModeConfig, ScalableGameMode, TieredGameMode } from "../types.js";
+import { distXZ, participantIds, sameJson, scaleMs, stripUndefined, validTimeScale } from "./common.js";
 
 export const BRIDGE_ID = "bridge-rush";
 
@@ -70,12 +74,15 @@ interface Flag {
   carrierId?: string;
 }
 
-export class BridgeRush implements TieredGameMode {
+export class BridgeRush implements TieredGameMode, ScalableGameMode {
   readonly id = BRIDGE_ID;
   readonly name = "Bridge Rush";
   readonly description = "Two teams, one crumbling bridge. Grab the enemy flag and bring it home. First to 3 wins.";
-  readonly durationMs: number;
-  readonly opts: Required<Omit<BridgeRushOptions, "island">>;
+  durationMs: number;
+  /** Effective options (after configure's timeScale). */
+  opts: Required<Omit<BridgeRushOptions, "island">>;
+  timeScale = 1;
+  private readonly base: Required<Omit<BridgeRushOptions, "island">>;
   private readonly islandFn: () => IslandJson;
 
   /** player id → team index. */
@@ -96,8 +103,18 @@ export class BridgeRush implements TieredGameMode {
   constructor(opts: BridgeRushOptions = {}) {
     const { island, ...rest } = opts;
     this.opts = { ...BRIDGE_DEFAULTS, ...stripUndefined(rest) };
+    this.base = { ...this.opts };
     this.durationMs = this.opts.durationMs;
     this.islandFn = island ?? (() => makeLongBridgeIsland());
+  }
+
+  /** M-11: scale the schedule (relative to the constructor options). Call before setup. */
+  configure(opts: ModeConfig): void {
+    const s = validTimeScale(opts.timeScale);
+    const b = this.base;
+    this.timeScale = s;
+    this.opts = { ...b, durationMs: scaleMs(b.durationMs, s), crackStartMs: scaleMs(b.crackStartMs, s) };
+    this.durationMs = this.opts.durationMs;
   }
 
   island(): IslandJson {

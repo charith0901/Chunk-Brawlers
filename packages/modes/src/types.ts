@@ -1,7 +1,7 @@
 /**
  * Public types of the round manager (MatchFlow) and its host interface.
  */
-import type { BlockType, GameMode, IWorld, IslandJson, MatchPhase, ModeContext, PlayerState, PlayerStatus, ServerMsg, Vec3 } from "@cb/shared";
+import type { BlockType, GameMode, IWorld, IslandJson, MatchPhase, ModeContext, ModeSelection, PlayerState, PlayerStatus, ServerMsg, Vec3 } from "@cb/shared";
 
 /**
  * What MatchFlow needs from its owner (the server `Match` in N-4, or a test fake).
@@ -24,6 +24,11 @@ export interface MatchHost {
   teleport(playerId: string, pos: Vec3): void;
   /** Set a player's status ("ghost" on elimination, "spectating" for mid-round joiners). */
   setStatus(playerId: string, status: PlayerStatus): void;
+  /**
+   * The room host (M-11, selection "host": only this player's vote counts). Optional: when it is
+   * missing (or names nobody present) MatchFlow uses the first player in `players`.
+   */
+  readonly hostId?: string;
 
   // ───── Phase 4 batch 2 mode powers (all optional) ─────
   // Each power the host provides shows up on the round's ModeContext under the same name (calls
@@ -75,6 +80,38 @@ export interface MatchFlowOptions {
   placementPoints?: readonly number[];
   /** End voting early once every player has voted. Default true. */
   endVoteWhenAllVoted?: boolean;
+}
+
+/**
+ * MatchFlow.configure options (M-11). Every field is optional; only the given ones change.
+ *   roundsPerMatch: integer ≥ 1 (replaces MatchFlowOptions.roundsPerMatch)
+ *   modePool:       allowed mode ids; unknown ids are dropped, an empty result is ignored
+ *   selection:      "vote" | "host" | "random" (shared/room.ts ModeSelection)
+ *   timeScale:      multiplier for every mode's schedule and durationMs (ROUND_LENGTH_SCALE)
+ */
+export interface MatchFlowConfig {
+  roundsPerMatch?: number;
+  modePool?: string[];
+  selection?: ModeSelection;
+  timeScale?: number;
+}
+
+/** Options MatchFlow passes to ScalableGameMode.configure, once, before setup. */
+export interface ModeConfig {
+  /** Round length multiplier (0.6 short, 1 normal, 1.5 long). Scoring targets are not scaled. */
+  timeScale: number;
+}
+
+/**
+ * Optional extension of GameMode (M-11): MatchFlow calls configure on each new mode instance
+ * before setup (and before it reads durationMs for roundStart).
+ */
+export interface ScalableGameMode extends GameMode {
+  configure(opts: ModeConfig): void;
+}
+
+export function isScalableMode(m: GameMode): m is ScalableGameMode {
+  return typeof (m as Partial<ScalableGameMode>).configure === "function";
 }
 
 /**

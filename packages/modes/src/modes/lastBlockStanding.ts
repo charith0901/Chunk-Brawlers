@@ -12,6 +12,8 @@
  *             fast enough that hiding at the edge never works.
  *   95–120 s  only unbreakable blocks remain (the sample's 1×1 bedrock pillar: the literal last
  *             block standing). A timeout ties every survivor for first.
+ * Round length (M-11, configure({ timeScale })): durationMs, ringDelayMs and ringEndMs scale; the
+ * warning band, announcement lead and HUD step do not (at 0.6 the ring starts at 18 s and closes by 57 s).
  * Placements: survivors first (tied), then the rest in reverse elimination order; players
  * eliminated on the same tick tie.
  *
@@ -20,7 +22,8 @@
  */
 import { BLOCK_DEFS, BlockType, type GameMode, type GameModeFactory, type IslandJson, type ModeContext, type ModeHudData } from "@cb/shared";
 import { makeSampleIsland } from "@cb/shared/mocks";
-import type { TieredGameMode } from "../types.js";
+import type { ModeConfig, ScalableGameMode, TieredGameMode } from "../types.js";
+import { scaleMs, validTimeScale } from "./common.js";
 
 export const LBS_ID = "last-block-standing";
 
@@ -51,14 +54,16 @@ export const LBS_DEFAULTS = {
 /** Power that takes any breakable block straight to Crumbling (world caps damage at 255). */
 const CRUMBLE_POWER = 255;
 
-export class LastBlockStanding implements TieredGameMode {
+export class LastBlockStanding implements TieredGameMode, ScalableGameMode {
   readonly id = LBS_ID;
   readonly name = "Last Block Standing";
   readonly description = "Knock everyone off. The island crumbles inward from the edges, so nobody can hide forever.";
-  readonly durationMs: number;
+  durationMs: number;
 
-  readonly ringDelayMs: number;
-  readonly ringEndMs: number;
+  ringDelayMs: number;
+  ringEndMs: number;
+  timeScale = 1;
+  private readonly base: { durationMs: number; ringDelayMs: number; ringEndMs: number };
   readonly warnWidth: number;
   private readonly announceLeadMs: number;
   private readonly hudStep: number;
@@ -91,6 +96,7 @@ export class LastBlockStanding implements TieredGameMode {
     this.ringDelayMs = opts.ringDelayMs ?? LBS_DEFAULTS.ringDelayMs;
     this.ringEndMs = Math.min(opts.ringEndMs ?? LBS_DEFAULTS.ringEndMs, this.durationMs);
     if (this.ringEndMs <= this.ringDelayMs) throw new Error("LastBlockStanding: ringEndMs must be after ringDelayMs");
+    this.base = { durationMs: this.durationMs, ringDelayMs: this.ringDelayMs, ringEndMs: this.ringEndMs };
     this.warnWidth = opts.warnWidth ?? LBS_DEFAULTS.warnWidth;
     this.announceLeadMs = opts.announceLeadMs ?? LBS_DEFAULTS.announceLeadMs;
     this.hudStep = opts.hudStep ?? LBS_DEFAULTS.hudStep;
@@ -99,6 +105,15 @@ export class LastBlockStanding implements TieredGameMode {
 
   island(): IslandJson {
     return this.islandFn();
+  }
+
+  /** M-11: scale the schedule (relative to the constructor options). Call before setup. */
+  configure(opts: ModeConfig): void {
+    const s = validTimeScale(opts.timeScale);
+    this.timeScale = s;
+    this.durationMs = scaleMs(this.base.durationMs, s);
+    this.ringDelayMs = scaleMs(this.base.ringDelayMs, s);
+    this.ringEndMs = Math.min(scaleMs(this.base.ringEndMs, s), this.durationMs);
   }
 
   // ───────── ring ─────────

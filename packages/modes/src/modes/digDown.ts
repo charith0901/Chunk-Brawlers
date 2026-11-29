@@ -22,6 +22,10 @@
  *     nobody unfinished is left, or at the 120 s cap. Unfinished players are ranked by current depth;
  *     equal depths share a tier.
  *
+ * Round length (M-11, configure({ timeScale })): durationMs and the assist start scale (0.6: 72 s
+ * cap, assist from 36 s). The assist step (one layer per 3 s) and the finisher count do not: digging
+ * speed is set by the moveset, and ~14 s for a clean dig still fits a 72 s round.
+ *
  * modeHud: { visuals: { goal: { center, radius } }, scores (depth in blocks below the top,
  *   finished = full depth), scoreLabel: "Depth", scoreTarget: layers, status, highlightId? }
  *   (highlightId = the deepest unfinished digger)
@@ -36,8 +40,8 @@ import {
   type Vec3,
 } from "@cb/shared";
 import { makeLayerCakeIsland } from "../islands/layerCake.js";
-import type { TieredGameMode } from "../types.js";
-import { RespawnQueue, participantIds, sameJson, tiersByScore } from "./common.js";
+import type { ModeConfig, ScalableGameMode, TieredGameMode } from "../types.js";
+import { RespawnQueue, participantIds, sameJson, scaleMs, tiersByScore, validTimeScale } from "./common.js";
 
 export const DIG_ID = "dig-down";
 
@@ -61,13 +65,15 @@ export const DIG_DEFAULTS = {
   maxFinishers: 3,
 } as const;
 
-export class DigDown implements TieredGameMode {
+export class DigDown implements TieredGameMode, ScalableGameMode {
   readonly id = DIG_ID;
   readonly name = "Dig Down";
   readonly description = "Tunnel through the island and drop into the portal below. Pull your rivals back up if you can.";
-  readonly durationMs: number;
+  durationMs: number;
+  timeScale = 1;
   readonly respawnDelayMs: number;
-  readonly assistDelayMs: number;
+  assistDelayMs: number;
+  private readonly base: { durationMs: number; assistDelayMs: number };
   readonly assistEveryMs: number;
   readonly maxFinishers: number;
   private readonly goalOpt: { center: Vec3; radius: number } | undefined;
@@ -99,6 +105,15 @@ export class DigDown implements TieredGameMode {
     this.maxFinishers = opts.maxFinishers ?? DIG_DEFAULTS.maxFinishers;
     this.goalOpt = opts.goal;
     this.islandFn = opts.island ?? (() => makeLayerCakeIsland());
+    this.base = { durationMs: this.durationMs, assistDelayMs: this.assistDelayMs };
+  }
+
+  /** M-11: scale the schedule (relative to the constructor options). Call before setup. */
+  configure(opts: ModeConfig): void {
+    const s = validTimeScale(opts.timeScale);
+    this.timeScale = s;
+    this.durationMs = scaleMs(this.base.durationMs, s);
+    this.assistDelayMs = scaleMs(this.base.assistDelayMs, s);
   }
 
   island(): IslandJson {
