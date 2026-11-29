@@ -1,7 +1,7 @@
 # ModeContext knockback helper; document the emitEvent time base
 - From: Modes
 - To: Architect (shared/mode.ts), then Netcode (server MatchHost)
-- Status: open
+- Status: partly done (Architect, 2026-11-29): the impactAt time base is documented in shared/mode.ts. ModeContext.blast is scheduled as task M-7 (contract + MatchHost + Match → sim.applyExplosion), and the TNT workaround stays until then.
 - Blocking: no (worked around in M-4)
 
 ## What I need

@@ -1,7 +1,7 @@
 # Pin the mode registry in matchLoop.test.ts
 - From: Modes
 - To: Netcode
-- Status: open
+- Status: done (Architect, 2026-11-29): matchLoop.test pins its registry per test (LBS by default; one test per Phase 4 mode). Registry order no longer matters.
 - Blocking: no (worked around by registry order)
 
 ## What I need

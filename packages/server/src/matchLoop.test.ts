@@ -6,11 +6,14 @@ import { FALL_Y, emptyInput, isWireSnapshot, unpackSnapshot, type ServerMsg, typ
 import { makeSampleIsland } from "@cb/shared/mocks";
 import { initPhysics } from "@cb/gameplay";
 import { VoxelWorld } from "@cb/world";
+import { LBS_ID, digDown, kingOfTheHill, lastBlockStanding, meteorShower } from "@cb/modes";
+import type { GameModeFactory } from "@cb/shared";
 import { Match } from "./Match.js";
 
 beforeAll(() => initPhysics());
 
-function setup() {
+/** Pinned to one mode so tests don't depend on registry order or vote RNG (Modes request pin-test-registry). */
+function setup(registry: Record<string, GameModeFactory> = { [LBS_ID]: lastBlockStanding }) {
   const inbox = new Map<string, ServerMsg[]>();
   const wire: WireSnapshot[] = [];
   const match = new Match({
@@ -18,7 +21,7 @@ function setup() {
     island: makeSampleIsland(),
     world: new VoxelWorld(),
     seed: 5,
-    flow: { voteDurationMs: 300, countdownMs: 300, resultsDurationMs: 300, matchEndDurationMs: 300, roundsPerMatch: 1 },
+    flow: { voteDurationMs: 300, countdownMs: 300, resultsDurationMs: 300, matchEndDurationMs: 300, roundsPerMatch: 1, registry },
     sink: {
       send: (s, m) => {
         if (isWireSnapshot(m)) wire.push(m);
@@ -132,4 +135,40 @@ describe("Match running gameplay + MatchFlow", () => {
     expect(sameTick).toHaveLength(8);
     expect(new Set(sameTick.map((w) => w.p)).size).toBe(1);
   });
+
+  describe("Phase 4 modes run on the real server Match", () => {
+    const cases: Array<[string, GameModeFactory, (hud: Record<string, unknown>[], events: string[]) => void]> = [
+      ["king-of-the-hill", kingOfTheHill, (hud) => expect(hud.some((d) => (d.visuals as { zone?: unknown } | undefined)?.zone)).toBe(true)],
+      ["meteor-shower", meteorShower, (_hud, events) => {
+        expect(events).toContain("hazardWarning");
+        expect(events).toContain("hazardImpact");
+      }],
+      ["dig-down", digDown, (hud) => expect(hud.some((d) => (d.visuals as { goal?: unknown } | undefined)?.goal)).toBe(true)],
+    ];
+    for (const [id, factory, check] of cases) {
+      it(`${id}: starts, sends its HUD/visuals and runs 12 s without errors`, () => {
+        const { match, of, join, steps } = setup({ [id]: factory });
+        join("a", "Alice");
+        join("b", "Bob");
+        match.handleMessage("a", "ready", { t: "ready", ready: true });
+        match.handleMessage("b", "ready", { t: "ready", ready: true });
+        steps(40); // vote (300 ms) + countdown (300 ms)
+        expect(match.flow.phase).toBe("round");
+        expect(of("a", "roundStart").at(-1)!.modeId).toBe(id);
+        const theme = of("a", "worldInit").at(-1)!.island.theme;
+        expect(theme).toBeTruthy();
+        let seq = 0;
+        for (let t = 0; t < 12 * 30; t++) {
+          if (t % 3 === 0) match.handleMessage("a", "input", { t: "input", ...emptyInput(++seq), move: [0.3, -0.3], punch: t % 9 === 0, jump: t % 30 === 0 });
+          match.step();
+        }
+        const hud = of("a", "modeHud").map((m) => m.data);
+        expect(hud.length).toBeGreaterThan(0);
+        expect(hud.every((d) => typeof d.status === "string" || d.status === undefined)).toBe(true);
+        const events = of("a", "event").map((e) => e.event.kind);
+        check(hud, events);
+      });
+    }
+  });
 });
+

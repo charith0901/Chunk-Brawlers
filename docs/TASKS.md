@@ -61,16 +61,17 @@ Batch 1 (parallel, no new mechanics; contracts: `ModeHudData`/`ModeVisuals` in s
 
 | ID | Task | Owner | Depends | Done when | Status |
 |---|---|---|---|---|---|
-| M-3 | King of the Crumbling Hill (+ hill island with `peak` marker) | Modes | P4 contracts | scoring on zone, contested rule, hill erodes; tests | todo |
-| M-4 | Meteor Shower (+ island): telegraphed hazards via emitEvent, craters | Modes | P4 contracts | warnings precede impacts; craters; tests | todo |
-| M-5 | Dig Down (+ thick island, goal portal below) | Modes | P4 contracts | first through the bottom in the goal wins; tests | todo |
-| M-6 | Implement `ModeContext.emitEvent`; LBS also sends `visuals.ring` + `status` | Modes | P4 contracts | server receives events via flow.drain() | todo |
+| M-3 | King of the Crumbling Hill (+ hill island with `peak` marker) | Modes | P4 contracts | scoring on zone, contested rule, hill erodes; tests | done |
+| M-4 | Meteor Shower (+ island): telegraphed hazards via emitEvent, craters | Modes | P4 contracts | warnings precede impacts; craters; tests | done |
+| M-5 | Dig Down (+ thick island, goal portal below) | Modes | P4 contracts | first through the bottom in the goal wins; tests | done |
+| M-6 | Implement `ModeContext.emitEvent`; LBS also sends `visuals.ring` + `status` | Modes | P4 contracts | server receives events via flow.drain() | done |
 | R-5 | Mode visuals from `ModeVisuals` (ring, zone, goal portal) + hazard warnings/impacts | Rendering | P4 contracts | visible in demo with mock modeHud/events | done |
 | R-6 | Island themes (grass/ice/candy/lava/junkyard palettes + sky/sea tint) | Rendering | — | theme switches on worldInit | done |
 | R-7 | Thrown blocks in flight (`thrown`/`projectileEnd` arcs) | Rendering | — | arc matches gravity; ends on projectileEnd | done |
 | I-3 | Mobile touch controls: joystick, Jump/Punch/Grab/Dive buttons, drag-to-look, auto-follow yaw | Input | — | touch tests; frames pass isClientMsg | done |
 | U-4 | Mode HUD from `ModeHudData` (status line, mini scoreboard, highlight); hide `visuals`; tidy LBS panel | UI | P4 contracts | renders mock data for each new mode | done |
 | U-5 | Mobile layout (small screens, safe areas, no overlap with touch buttons) | UI | I-3 (layout zones) | readable at 375×667 | done |
-| A-2 | Wire touch input, `modeHud` → renderer visuals, mode registry in vote | Architect | batch 1 | 3 modes playable in browser | todo |
+| M-7 | `ModeContext.blast(pos, radius)` → server knockback without the TNT trick (Meteor Shower) | Architect + Modes | M-4 | meteor impact pushes players, no TNT flash | todo |
+| A-2 | Wire touch input, `modeHud` → renderer visuals, mode registry in vote | Architect | batch 1 | 3 modes playable in browser | done |
 
 Batch 2 (needs gameplay + protocol work first): Hot Potato TNT (lit TNT carry + fuse), Bridge Rush (teams), Builder Panic (block placing + lava). Later: cosmetics/skins, knockout replay, daily challenges.

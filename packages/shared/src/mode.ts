@@ -27,7 +27,11 @@ export interface ModeContext {
   getScore(playerId: string): number;
   /** Send mode-specific HUD data to all clients (ServerMsg.modeHud). Throttled by the server. Use the ModeHudData keys below. */
   setHud(data: Record<string, unknown>): void;
-  /** Broadcast a game event (e.g. hazardWarning/hazardImpact) to every client. Added Phase 4. */
+  /**
+   * Broadcast a game event (e.g. hazardWarning/hazardImpact) to every client. Added Phase 4.
+   * Time base: modes only know `now` (flow time). Pass `impactAt` in `now` ms; MatchFlow converts it
+   * to server epoch ms before it goes on the wire.
+   */
   emitEvent?(event: import("./protocol.js").GameEvent): void;
   /** Broadcast a short text announcement. */
   announce(text: string): void;
