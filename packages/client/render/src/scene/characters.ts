@@ -3,9 +3,12 @@
  * Animated from AnimState via computePose; a translucent ghost cube for status "ghost"; name tags.
  * R-8: team ring under the feet + team-coloured belt; held lit TNT gets a fuse, flickering spark,
  * pulsing glow and a spark stream (emitted through `Characters.sparkSink`).
+ * R-9: colours from parseSkin (palette colour → body/limb/head/accent shades) and a voxel accessory on the
+ * head (cap, crown, visor, horns, halo) from shared merged geometry; both follow skin changes mid-game.
  */
 import * as THREE from "three";
-import { BLOCK_DEFS, type AnimState, type PlayerState } from "@cb/shared";
+import { BLOCK_DEFS, type Accessory, type AnimState, type PlayerState } from "@cb/shared";
+import { ACCESSORY_MATERIALS, ACCESSORY_MODELS, boxesToArrays, haloBob, type AccessoryMaterial } from "../accessories.js";
 import { skinColors } from "../palette.js";
 import { computePose, neutralPose, type Pose } from "../pose.js";
 import type { InterpolatedPlayer } from "../interp.js";
@@ -41,8 +44,40 @@ class SharedParts {
   eyeMat = new THREE.MeshBasicMaterial({ color: 0x1a1a24 });
   starMat = new THREE.MeshBasicMaterial({ color: 0xffe066 });
   ghostMat = new THREE.MeshLambertMaterial({ color: 0xf4f8ff, transparent: true, opacity: 0.55, emissive: 0x99aacc, emissiveIntensity: 0.4, depthWrite: false });
+  /** Shared accessory materials (R-9); "accent" is per brawler and never taken from here. */
+  accMats: Record<Exclude<AccessoryMaterial, "accent">, THREE.Material> = {
+    gold: new THREE.MeshLambertMaterial({ color: 0xffc83a, emissive: 0x6a4300, emissiveIntensity: 0.45 }),
+    gem: new THREE.MeshBasicMaterial({ color: 0xff3b5c }),
+    glass: new THREE.MeshPhongMaterial({ color: 0x141c2a, specular: 0x9fc8ff, shininess: 90, emissive: 0x0d2238, emissiveIntensity: 0.6 }),
+    horn: new THREE.MeshLambertMaterial({ color: 0xf2e6cf }),
+  };
+  private accGeo = new Map<Accessory, Array<{ mat: AccessoryMaterial; geo: THREE.BufferGeometry }>>();
+
+  /** One merged geometry per (accessory, material), built on first use and shared by every brawler. */
+  accessoryParts(a: Accessory): ReadonlyArray<{ mat: AccessoryMaterial; geo: THREE.BufferGeometry }> {
+    let parts = this.accGeo.get(a);
+    if (parts) return parts;
+    parts = [];
+    const boxes = ACCESSORY_MODELS[a].boxes;
+    for (const mat of ACCESSORY_MATERIALS) {
+      const mine = boxes.filter((b) => b.mat === mat);
+      if (mine.length === 0) continue;
+      const arr = boxesToArrays(mine);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.BufferAttribute(arr.positions, 3));
+      geo.setAttribute("normal", new THREE.BufferAttribute(arr.normals, 3));
+      geo.setIndex(new THREE.BufferAttribute(arr.indices, 1));
+      geo.computeBoundingSphere();
+      parts.push({ mat, geo });
+    }
+    this.accGeo.set(a, parts);
+    return parts;
+  }
 
   dispose(): void {
+    for (const parts of this.accGeo.values()) for (const p of parts) p.geo.dispose();
+    this.accGeo.clear();
+    for (const m of Object.values(this.accMats)) m.dispose();
     for (const g of [this.torso, this.head, this.arm, this.leg, this.eye, this.block, this.star, this.ghost, this.teamRing, this.teamDisc, this.belt, this.fuse]) g.dispose();
     this.fuseMat.dispose();
     this.glowTex.dispose();
@@ -89,7 +124,12 @@ class Brawler {
   private animT = 0;
   private phase = 0;
   private pose: Pose = neutralPose();
-  private skin = "";
+  private skin: string | null = null;
+  // Accessory (R-9): meshes reuse SharedParts geometry; only the accent material is per brawler.
+  private accessory: Accessory = "none";
+  private accessoryG = new THREE.Group();
+  private accentMat = new THREE.MeshLambertMaterial();
+  private bobs = false;
   private time = Math.random() * 10; // cosmetic phase offset only
 
   constructor(private readonly parts: SharedParts, private readonly showTag: boolean) {
@@ -125,6 +165,7 @@ class Brawler {
       e.position.set(sx, HEAD * 0.55, -HEAD / 2 - 0.011);
       this.headG.add(e);
     }
+    this.headG.add(this.accessoryG);
     this.chest.add(this.headG);
     this.armL.position.set(-0.45, SHOULDER_Y - HIP_Y, 0);
     this.armR.position.set(0.45, SHOULDER_Y - HIP_Y, 0);
@@ -199,6 +240,22 @@ class Brawler {
     this.mats[0]!.color.setHex(c.body);
     this.mats[1]!.color.setHex(c.limbs);
     this.mats[2]!.color.setHex(c.head);
+    this.accentMat.color.setHex(c.accent);
+    this.setAccessory(c.accessory);
+  }
+
+  /** Swap the head accessory (only on change: meshes are cheap wrappers over shared geometry). */
+  private setAccessory(a: Accessory): void {
+    if (a === this.accessory) return;
+    this.accessory = a;
+    this.accessoryG.clear();
+    for (const part of this.parts.accessoryParts(a)) {
+      const m = new THREE.Mesh(part.geo, part.mat === "accent" ? this.accentMat : this.parts.accMats[part.mat]);
+      m.castShadow = part.mat !== "glass";
+      this.accessoryG.add(m);
+    }
+    this.bobs = ACCESSORY_MODELS[a].bob;
+    this.accessoryG.position.y = 0;
   }
 
   private setName(name: string): void {
@@ -276,6 +333,9 @@ class Brawler {
     this.heldBlock.visible = holdingBlock;
     if (s.holding.kind === "block") this.heldMat.color.setHex(BLOCK_DEFS[s.holding.blockType]?.color ?? 0xffffff);
     this.updateTnt(holdsTnt(s.holding), dt, sparkSink);
+    // The floating halo would sit inside a held block, so it hides while carrying; it bobs otherwise.
+    this.accessoryG.visible = !(this.bobs && holdingBlock);
+    if (this.bobs) this.accessoryG.position.y = haloBob(this.time);
 
     this.stars.visible = anim === "stunned";
     if (this.stars.visible) {
@@ -315,6 +375,7 @@ class Brawler {
   dispose(): void {
     for (const m of this.mats) m.dispose();
     this.heldMat.dispose();
+    this.accentMat.dispose();
     this.ringMat.dispose();
     this.discMat.dispose();
     this.beltMat.dispose();

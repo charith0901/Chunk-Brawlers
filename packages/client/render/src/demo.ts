@@ -15,12 +15,18 @@
  * - bot p1 always holds lit TNT (fuse sparks, glow, spark stream);
  * - blocks keep getting placed on the island surface (placement pop).
  *
+ * R-9:
+ * - a row of showcase brawlers, one per accessory (none, cap, crown, visor, horns, halo), whose palette colours
+ *   cycle through SKIN_COLORS (skin "<i>:<accessory>" changing live); the old "showcase" brawler keeps a
+ *   legacy free-form skin (hash fallback colour, no accessory);
+ * - keys: 1 / 2 / 3 = low / medium / high quality, S = toggle screen shake (renderer.setGraphics).
+ *
  *   import { runRenderDemo } from "@cb/render";
  *   const demo = runRenderDemo(document.getElementById("app")!);
  *   // later: demo.dispose();
  */
 import {
-  BlockType, CrackStage, PHYSICS, SNAPSHOT_RATE, TICK_MS,
+  ACCESSORIES, BlockType, CrackStage, PHYSICS, SKIN_COLORS, SNAPSHOT_RATE, TICK_MS, formatSkin,
   type AnimState, type BlockDelta, type ModeVisuals, type PlayerState, type ServerMsgOf, type Vec3,
 } from "@cb/shared";
 import { fakeBlockDeltaStream, fakeSnapshots, makeSampleIsland } from "@cb/shared/mocks";
@@ -46,6 +52,8 @@ const METEOR_LEAD_MS = 2200;
 const THROW_EVERY_MS = 650;
 const PLACE_EVERY_MS = 280;
 const TEAM_COLORS = [0xff4d4d, 0x3d8bff];
+/** Accessory row: colours step through the palette this often. */
+const COLOR_STEP_MS = 1200;
 
 interface PendingImpact { id: number; pos: Vec3; radius: number; at: number }
 interface Flight { id: number; pos: Vec3; vel: Vec3; t: number }
@@ -101,6 +109,29 @@ export function runRenderDemo(parent: HTMLElement): RenderDemo {
       knockback: 0, holding, anim, grounded: true, skin: "showcase",
     };
   };
+
+  /** One brawler per accessory in a row south of the centre, colours cycling through the palette (R-9). */
+  const accessoryRow = (): PlayerState[] => {
+    const step = Math.floor(showcaseT / COLOR_STEP_MS);
+    return ACCESSORIES.map((acc, i) => {
+      const x = center[0] - 5 + i * 2 + 0.5, z = center[2] + 7.5;
+      const ci = (step + i * 2) % SKIN_COLORS.length;
+      return {
+        id: `acc-${acc}`, name: acc, pos: [x, groundY(x, z), z], vel: [0, 0, 0],
+        yaw: yaw + Math.PI, status: "alive", knockback: 0, holding: { kind: "none" },
+        anim: i % 3 === 1 ? "run" : "idle", grounded: true, skin: formatSkin(ci, acc),
+      };
+    });
+  };
+
+  // Graphics keys (R-9): 1/2/3 quality, S screen shake.
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key === "1") renderer.setGraphics({ quality: "low" });
+    else if (e.key === "2") renderer.setGraphics({ quality: "medium" });
+    else if (e.key === "3") renderer.setGraphics({ quality: "high" });
+    else if (e.key === "s" || e.key === "S") renderer.setGraphics({ screenShake: !renderer.getGraphics().screenShake });
+  };
+  globalThis.addEventListener?.("keydown", onKey);
 
   /** Feet height on top of the column at (x, z) (first solid block from above), or surfaceY. */
   const groundY = (x: number, z: number): number => {
@@ -273,7 +304,7 @@ export function runRenderDemo(parent: HTMLElement): RenderDemo {
         lastShowcase = sc.anim;
         if (sc.anim === "punch") renderer.onEvent({ kind: "punchHit", attackerId: "showcase", victimId: "showcase" });
       }
-      renderer.setPlayers([...latest, sc], null);
+      renderer.setPlayers([...latest, sc, ...accessoryRow()], null);
     }
 
     yaw += dt * 0.00012;
@@ -284,10 +315,13 @@ export function runRenderDemo(parent: HTMLElement): RenderDemo {
     if (hudAcc > 250) {
       hudAcc = 0;
       const s = renderer.stats();
+      const g = renderer.getGraphics();
       hud.textContent =
         `render demo  theme ${s.theme}  mode visual ${sceneName}\n` +
         `chunks ${s.chunks}  crumbling ${s.crumbling}  thrown ${s.projectiles}  meteors ${s.hazards}\n` +
-        `last remesh ${s.lastRemeshMs.toFixed(2)} ms  draw calls ${s.drawCalls}`;
+        `last remesh ${s.lastRemeshMs.toFixed(2)} ms  draw calls ${s.drawCalls}
+` +
+        `quality ${g.quality} [1/2/3]  shake ${g.screenShake ? "on" : "off"} [S]`;
     }
   };
   raf = requestAnimationFrame(loop);
@@ -296,6 +330,7 @@ export function runRenderDemo(parent: HTMLElement): RenderDemo {
     renderer,
     dispose() {
       cancelAnimationFrame(raf);
+      globalThis.removeEventListener?.("keydown", onKey);
       renderer.dispose();
       wrap.remove();
     },

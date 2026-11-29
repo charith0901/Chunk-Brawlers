@@ -121,6 +121,28 @@ export class Effects {
   private seed = 1;
   /** Linear block colours (island theme, R-6) for crumble cubes and break puffs. */
   palette: Float32Array = BLOCK_LINEAR;
+  /** Live particle cap (R-9 quality); the instanced buffer is always MAX_PARTICLES. */
+  private maxParticles = MAX_PARTICLES;
+  /** Debris count scale (R-9 quality): 1 high, ~0.7 medium, ~0.35 low. */
+  private detail = 1;
+
+  /** Apply quality budgets: particle cap (clamped to MAX_PARTICLES) and per-effect debris scale. */
+  setQuality(maxParticles: number, detail: number): void {
+    this.maxParticles = Math.max(1, Math.min(MAX_PARTICLES, Math.floor(maxParticles)));
+    this.detail = Math.max(0.05, Math.min(1, detail));
+    // Retire the oldest particles beyond the new cap.
+    const extra = this.live.length - this.maxParticles;
+    if (extra > 0) {
+      for (let i = 0; i < extra; i++) this.pool.push(this.live[i]!);
+      this.live.copyWithin(0, extra);
+      this.live.length = this.maxParticles;
+    }
+  }
+
+  /** Debris count for an effect at the current detail (at least 1). */
+  private n(count: number): number {
+    return Math.max(1, Math.round(count * this.detail));
+  }
 
   constructor(atlas: THREE.Texture) {
     this.group.name = "effects";
@@ -217,7 +239,7 @@ export class Effects {
     maxLife: number, size: number, gravity: number, r: number, g: number, b: number,
   ): void {
     let p: Particle | undefined;
-    if (this.live.length >= MAX_PARTICLES) p = this.live.shift();
+    if (this.live.length >= this.maxParticles) p = this.live.shift();
     else p = this.pool.pop();
     if (!p) p = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, rx: 0, ry: 0, spin: 0, life: 0, maxLife: 1, size: 0, gravity: 0, r: 0, g: 0, b: 0 };
     p.x = x; p.y = y; p.z = z; p.vx = vx; p.vy = vy; p.vz = vz;
@@ -243,8 +265,9 @@ export class Effects {
     let slot = this.popList[0]!;
     for (const p of this.popList) if (p.age > slot.age) slot = p;
     slot.x = x; slot.y = y; slot.z = z; slot.type = type; slot.age = 0;
-    for (let i = 0; i < 5; i++) {
-      const a = (i / 5) * Math.PI * 2 + this.rand() * 0.6;
+    const np = this.n(5);
+    for (let i = 0; i < np; i++) {
+      const a = (i / np) * Math.PI * 2 + this.rand() * 0.6;
       const sp = 1.4 + this.rand() * 1.2;
       this.emit(
         x + 0.5 + Math.cos(a) * 0.45, y + 0.1, z + 0.5 + Math.sin(a) * 0.45,
@@ -259,7 +282,7 @@ export class Effects {
     const ty = type * 3;
     const pal = this.palette;
     const r = pal[ty] ?? 0.5, g = pal[ty + 1] ?? 0.5, b = pal[ty + 2] ?? 0.5;
-    const n = 7;
+    const n = this.n(7);
     for (let i = 0; i < n; i++) {
       const k = 0.8 + this.rand() * 0.35;
       this.spawn({
@@ -270,7 +293,8 @@ export class Effects {
       });
     }
     // A little dust.
-    for (let i = 0; i < 3; i++) {
+    const dust = this.n(3);
+    for (let i = 0; i < dust; i++) {
       this.spawn({
         x: x + 0.5, y: y + 0.5, z: z + 0.5,
         vx: (this.rand() - 0.5) * 1.5, vy: 0.4 + this.rand(), vz: (this.rand() - 0.5) * 1.5,
@@ -281,7 +305,7 @@ export class Effects {
 
   /** Small white impact burst (punch hit). */
   impact(x: number, y: number, z: number): void {
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0, n = this.n(8); i < n; i++) {
       const a = this.rand() * Math.PI * 2;
       this.spawn({
         x, y, z, vx: Math.cos(a) * 4, vy: (this.rand() - 0.3) * 4, vz: Math.sin(a) * 4,
@@ -302,7 +326,7 @@ export class Effects {
   meteorImpact(x: number, y: number, z: number, radius: number): void {
     this.blasts.push({ x, y, z, radius: radius * 1.3, age: 0 });
     const pal = this.palette;
-    for (let i = 0; i < 56; i++) {
+    for (let i = 0, nd = this.n(56); i < nd; i++) {
       const dir = tmpV.set(this.rand() - 0.5, 0.3 + this.rand() * 0.9, this.rand() - 0.5).normalize();
       const sp = 7 + this.rand() * 12;
       const ty = (i & 1 ? BlockType.Stone : BlockType.Dirt) * 3;
@@ -315,7 +339,7 @@ export class Effects {
       });
     }
     // Dust ring rolling outward along the ground.
-    const n = 36;
+    const n = this.n(36);
     for (let i = 0; i < n; i++) {
       const a = (i / n) * Math.PI * 2 + this.rand() * 0.1;
       const sp = 5 + this.rand() * 3;
@@ -330,7 +354,7 @@ export class Effects {
 
   /** Puff of feathers (knock-out). */
   feathers(x: number, y: number, z: number): void {
-    for (let i = 0; i < 24; i++) {
+    for (let i = 0, n = this.n(24); i < n; i++) {
       this.spawn({
         x: x + (this.rand() - 0.5), y: y + this.rand() * 1.5, z: z + (this.rand() - 0.5),
         vx: (this.rand() - 0.5) * 5, vy: 1 + this.rand() * 4, vz: (this.rand() - 0.5) * 5,
@@ -344,7 +368,7 @@ export class Effects {
   explosion(x: number, y: number, z: number, radius: number): void {
     this.blasts.push({ x, y, z, radius, age: 0 });
     const palette = [[1, 0.85, 0.3], [1, 0.5, 0.15], [0.25, 0.22, 0.2], [0.55, 0.5, 0.45]] as const;
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0, n = this.n(40); i < n; i++) {
       const dir = tmpV.set(this.rand() - 0.5, this.rand() * 0.9, this.rand() - 0.5).normalize();
       const sp = 6 + this.rand() * 10;
       const c = palette[i % palette.length]!;
