@@ -6,6 +6,7 @@ import type { AddressInfo } from "node:net";
 import { Server } from "@colyseus/core";
 import { WebSocketTransport } from "@colyseus/ws-transport";
 import { ROOM_NAME, SERVER_PORT } from "@cb/shared";
+import { initPhysics } from "@cb/gameplay";
 import { BrawlRoom, defaultRoomDeps, type BrawlRoomDeps } from "./BrawlRoom.js";
 import { RoomCodeRegistry } from "./roomCode.js";
 
@@ -30,6 +31,7 @@ export interface BrawlServer {
 
 export async function startBrawlServer(opts: BrawlServerOptions = {}): Promise<BrawlServer> {
   const { port = SERVER_PORT, host, codeSeed = Date.now() >>> 0, greet = false, handleSignals = false, ...depOverrides } = opts;
+  await initPhysics(); // Rapier WASM, needed by every Match's Sim
   const deps = defaultRoomDeps({ ...depOverrides, codes: new RoomCodeRegistry(codeSeed) });
 
   const server = new Server({

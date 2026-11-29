@@ -1,53 +1,69 @@
 /**
  * Pure match logic. No Colyseus, no sockets, no timers: the owner (BrawlRoom, or a test)
- * feeds it connections, raw messages and elapsed time, and it writes ServerMsgs to a sink.
+ * feeds it connections, raw messages and elapsed time, and it writes messages to a sink.
  *
  * Connection lifecycle:
  *   connect(session)            seat taken (Colyseus onJoin), not yet a player
  *   message {t:"join"}          becomes a player: welcome → worldInit to them, lobby to all
  *   disconnect(session)         lobby to all, host handed to the next player
  *
- * Phase 1 movement is a stub (move × PHYSICS.moveSpeed); N-4 replaces stepPlayer with @cb/gameplay.
+ * N-4: players are simulated by @cb/gameplay's authoritative Sim, and rounds are run by
+ * @cb/modes' MatchFlow (Match implements its MatchHost). `await initPhysics()` before constructing.
+ * N-5: snapshots go out packed (shared/snapshot.ts); name/skin travel only in `lobby`.
  */
 import {
-  MATCH,
-  PHYSICS,
+  INPUT_RATE,
   SNAPSHOT_RATE,
   TICK_MS,
   TICK_RATE,
-  INPUT_RATE,
   createRng,
+  emptyInput,
   isClientMsg,
+  packPlayer,
   type BlockDelta,
   type ClientMsg,
   type ClientMsgOf,
+  type GameEvent,
   type IWorld,
   type InputFrame,
   type IslandJson,
   type LobbyPlayer,
-  type MatchPhase,
+  type PackedPlayer,
   type PlayerState,
+  type PlayerStatus,
   type ServerMsg,
   type Vec3,
+  type WireSnapshot,
 } from "@cb/shared";
+import { createSim, type Sim, type SimEvent } from "@cb/gameplay";
+import { MatchFlow, type MatchFlowOptions, type MatchHost } from "@cb/modes";
 import { TokenBucket } from "./rateLimit.js";
+
+/** Anything the match sends: a logical ServerMsg, or a packed snapshot. */
+export type OutMsg = ServerMsg | WireSnapshot;
 
 /** Where the match writes outgoing messages. `sessionId` is the transport-level connection id. */
 export interface MatchSink {
-  send(sessionId: string, msg: ServerMsg): void;
+  send(sessionId: string, msg: OutMsg): void;
 }
 
 export interface MatchOptions {
   roomCode: string;
-  /** Island to load into `world`. worldInit always sends this plus the accumulated deltas. */
+  /** Lobby island, loaded into `world` now and again between matches. */
   island: IslandJson;
   /** Any IWorld implementation (VoxelWorld in production, StubWorld in some tests). Match calls loadIsland on it. */
   world: IWorld;
   sink: MatchSink;
   /** Seed for match-level randomness. */
   seed?: number;
-  /** Wall clock in ms, used only for input rate limiting. Defaults to performance.now. */
+  /** Monotonic ms, used only for input rate limiting. Defaults to performance.now. */
   now?: () => number;
+  /** Epoch ms for wire timestamps (serverTime, endsAt). Defaults to Date.now. */
+  clock?: () => number;
+  /** MatchFlow overrides (shorter rounds in tests, custom registry...). */
+  flow?: Partial<Omit<MatchFlowOptions, "host" | "seed" | "clock" | "lobbyIsland">>;
+  /** Players needed (all ready) before a match starts. Default 1, so you can practise alone. */
+  minPlayersToStart?: number;
 }
 
 export interface MatchStats {
@@ -61,9 +77,9 @@ export interface MatchStats {
 
 interface Player {
   sessionId: string;
+  /** The Sim's LIVE state object (mutated in place by the sim). */
   state: PlayerState;
   ready: boolean;
-  points: number;
   inputs: InputFrame[];
   lastSeq: number;
   ackSeq: number;
@@ -80,23 +96,30 @@ export const MAX_STEPS_PER_UPDATE = 5;
 export class Match {
   readonly roomCode: string;
   readonly world: IWorld;
+  readonly sim: Sim;
+  readonly flow: MatchFlow;
   readonly stats: MatchStats = { droppedInvalid: 0, droppedRateLimited: 0, droppedStale: 0 };
   readonly rng: () => number;
 
   private readonly sink: MatchSink;
   private readonly now: () => number;
+  private readonly clock: () => number;
+  private readonly minPlayersToStart: number;
   private island: IslandJson;
 
   /** Connected sessions (players or not). */
   private readonly sessions = new Set<string>();
   /** Joined players in join order (Map preserves insertion order → host succession). */
   private readonly players = new Map<string, Player>();
+  /** playerId → live state, for MatchFlow (MatchHost.players). */
+  private readonly statesById = new Map<string, PlayerState>();
   private nextPlayerNum = 1;
   private spawnCursor = 0;
   private hostSession: string | null = null;
-  private phase: MatchPhase = "lobby";
 
   private tickNum = 0;
+  /** Last tick whose step finished (tickNum - 1 while a step is running). */
+  private completedTick = 0;
   private accumulator = 0;
   /** Counts in units of 1/(TICK_RATE·SNAPSHOT_RATE) s so the 30→20 Hz ratio stays exact. */
   private snapshotAccum = 0;
@@ -112,10 +135,37 @@ export class Match {
     this.world = opts.world;
     this.sink = opts.sink;
     this.now = opts.now ?? (() => performance.now());
+    this.clock = opts.clock ?? (() => Date.now());
+    this.minPlayersToStart = Math.max(1, opts.minPlayersToStart ?? 1);
     this.rng = createRng(opts.seed ?? 1);
     this.island = opts.island;
     this.world.loadIsland(this.island);
     this.unsubscribeWorld = this.world.onDelta((ds) => this.recordDeltas(ds));
+    this.sim = createSim(this.world);
+
+    const self = this;
+    const host: MatchHost = {
+      get world() {
+        return self.world;
+      },
+      get players() {
+        return self.statesById;
+      },
+      loadIsland: (island) => this.loadIsland(island),
+      spawnPlayer: (id, pos) => {
+        if (!this.sim.hasPlayer(id)) return;
+        this.sim.teleport(id, pos);
+        this.sim.resetKnockback(id);
+        this.sim.getState(id).status = "alive";
+      },
+      teleport: (id, pos) => {
+        if (this.sim.hasPlayer(id)) this.sim.teleport(id, pos);
+      },
+      setStatus: (id, status: PlayerStatus) => {
+        if (this.sim.hasPlayer(id)) this.sim.getState(id).status = status;
+      },
+    };
+    this.flow = new MatchFlow({ ...opts.flow, host, seed: opts.seed ?? 1, clock: this.clock, lobbyIsland: opts.island });
   }
 
   // ───────── queries ─────────
@@ -145,13 +195,14 @@ export class Match {
     return this.players.get(sessionId)?.state.id;
   }
 
+  /** Live player states in join order. */
   playerStates(): PlayerState[] {
     return [...this.players.values()].map((p) => p.state);
   }
 
   /** The worldInit message a client joining right now would receive. */
   worldInitMsg(): ServerMsg {
-    return { t: "worldInit", islandId: this.island.id, island: this.island, deltas: [...this.deltaLog.values()] };
+    return { t: "worldInit", islandId: this.island.id, island: this.island, deltas: [...this.deltaLog.values()], tick: this.completedTick };
   }
 
   lobbyMsg(): ServerMsg {
@@ -160,9 +211,16 @@ export class Match {
       name: p.state.name,
       skin: p.state.skin,
       ready: p.ready,
-      points: p.points,
+      points: this.flow.pointsOf(p.state.id),
     }));
-    return { t: "lobby", phase: this.phase, players, hostId: this.hostId, round: 0, totalRounds: MATCH.roundsPerMatch };
+    return {
+      t: "lobby",
+      phase: this.flow.phase,
+      players,
+      hostId: this.hostId,
+      round: this.flow.round,
+      totalRounds: this.flow.totalRounds,
+    };
   }
 
   // ───────── connection lifecycle ─────────
@@ -175,12 +233,18 @@ export class Match {
     this.sessions.delete(sessionId);
     const p = this.players.get(sessionId);
     if (!p) return;
+    const id = p.state.id;
     this.players.delete(sessionId);
+    this.statesById.delete(id);
+    this.sim.removePlayer(id);
     if (this.hostSession === sessionId) {
       const next = this.players.keys().next();
       this.hostSession = next.done ? null : next.value;
     }
+    this.flow.playerLeft(id);
+    this.drainFlow(true);
     this.broadcast(this.lobbyMsg());
+    this.maybeStart();
   }
 
   /** Route one raw message from the transport. `type` is the Colyseus message type. */
@@ -204,13 +268,16 @@ export class Match {
         this.onInput(p, msg);
         break;
       case "ready":
+        if (this.flow.phase !== "lobby") break; // ready only matters between matches
         if (p.ready !== msg.ready) {
           p.ready = msg.ready;
           this.broadcast(this.lobbyMsg());
+          this.maybeStart();
         }
         break;
       case "vote":
-        // Voting belongs to the round manager (N-4). Accepted and ignored in Phase 1.
+        this.flow.vote(p.state.id, msg.modeId);
+        this.drainFlow();
         break;
     }
   }
@@ -223,34 +290,24 @@ export class Match {
     }
     const num = this.nextPlayerNum++;
     const id = `p${num}`;
-    const state: PlayerState = {
-      id,
-      name: msg.name.trim(),
-      pos: this.nextSpawn(),
-      vel: [0, 0, 0],
-      yaw: 0,
-      status: "alive",
-      knockback: 0,
-      holding: { kind: "none" },
-      anim: "idle",
-      grounded: true,
-      skin: msg.skin ?? String(num),
-    };
+    const state = this.sim.addPlayer(id, this.nextSpawn(), { name: msg.name.trim(), skin: msg.skin ?? String(num) });
     const p: Player = {
       sessionId,
       state,
       ready: false,
-      points: 0,
       inputs: [],
       lastSeq: -1,
       ackSeq: -1,
       bucket: new TokenBucket(INPUT_RATE_LIMIT, INPUT_RATE, this.now()),
     };
     this.players.set(sessionId, p);
+    this.statesById.set(id, state);
     if (!this.hostSession) this.hostSession = sessionId;
 
-    this.sink.send(sessionId, { t: "welcome", playerId: id, tick: this.tickNum, roomCode: this.roomCode, serverTime: Date.now() });
+    this.sink.send(sessionId, { t: "welcome", playerId: id, tick: this.tickNum, roomCode: this.roomCode, serverTime: this.clock() });
     this.sink.send(sessionId, this.worldInitMsg());
+    this.flow.playerJoined(id); // mid-round joiners become spectators
+    this.drainFlow(true);
     this.broadcast(this.lobbyMsg());
   }
 
@@ -278,6 +335,13 @@ export class Match {
       p.inputs.shift();
       this.stats.droppedStale++;
     }
+  }
+
+  /** Start a match once enough players are in the lobby and all of them are ready. */
+  private maybeStart(): void {
+    if (this.flow.phase !== "lobby" || this.players.size < this.minPlayersToStart) return;
+    for (const p of this.players.values()) if (!p.ready) return;
+    if (this.flow.start()) this.drainFlow();
   }
 
   private nextSpawn(): Vec3 {
@@ -312,12 +376,27 @@ export class Match {
   /** One fixed simulation step. Public so tests can drive ticks directly. */
   step(): void {
     this.tickNum++;
-    for (const p of this.players.values()) this.stepPlayer(p);
 
+    // 1. Inputs: one frame per player per tick. During the pre-round countdown movement is frozen,
+    //    but frames are still consumed and acked (clients zero their own input then too).
+    const frozen = !this.flow.inputEnabled;
+    for (const p of this.players.values()) {
+      const input = p.inputs.shift();
+      if (input) p.ackSeq = input.seq;
+      if (frozen) this.sim.applyInput(p.state.id, { ...emptyInput(p.ackSeq < 0 ? 0 : p.ackSeq), yaw: p.state.yaw });
+      else if (input) this.sim.applyInput(p.state.id, input); // otherwise the last input stays in effect
+    }
+
+    // 2. Players (punches/throws/pounds hit blocks here), then the round (the ring hits blocks),
+    //    then the world (crumble → Air, TNT), then explosions push players.
+    for (const ev of this.sim.step(TICK_MS)) this.onSimEvent(ev);
+    this.flow.tick(TICK_MS);
     this.world.tick(TICK_MS); // deltas arrive through onDelta → recordDeltas
     for (const ex of this.world.drainExplosions()) {
       this.broadcast({ t: "event", event: { kind: "explosion", pos: ex.pos, radius: ex.radius } });
+      for (const ev of this.sim.applyExplosion(ex)) this.onSimEvent(ev);
     }
+    this.drainFlow();
     this.flushBlockDeltas();
 
     this.snapshotAccum += SNAPSHOT_RATE;
@@ -325,35 +404,65 @@ export class Match {
       this.snapshotAccum -= TICK_RATE;
       this.sendSnapshots();
     }
+    this.completedTick = this.tickNum;
   }
 
-  /** Phase 1 stub movement: consume one input per tick and integrate move × moveSpeed. */
-  private stepPlayer(p: Player): void {
-    const s = p.state;
-    const input = p.inputs.shift();
-    if (!input) {
-      s.vel[0] = 0;
-      s.vel[2] = 0;
-      s.anim = "idle";
-      return;
+  /** Turn gameplay events into round logic and client-facing GameEvents. */
+  private onSimEvent(ev: SimEvent): void {
+    let event: GameEvent | undefined;
+    switch (ev.kind) {
+      case "punchHit":
+        event = { kind: "punchHit", attackerId: ev.attackerId, victimId: ev.targetId };
+        break;
+      case "thrown": {
+        const e: Extract<GameEvent, { kind: "thrown" }> = { kind: "thrown", playerId: ev.playerId, pos: [...ev.pos], vel: [...ev.vel] };
+        if (ev.target.kind === "player") e.targetId = ev.target.playerId;
+        else {
+          e.blockType = ev.target.blockType;
+          // The SimEvent has no projectile id; the newest projectile from this thrower is the one just thrown.
+          let best = -1;
+          for (const pr of this.sim.projectiles()) if (pr.throwerId === ev.playerId && pr.id > best) best = pr.id;
+          if (best >= 0) e.projectileId = best;
+        }
+        event = e;
+        break;
+      }
+      case "projectileEnd":
+        event = { kind: "projectileEnd", projectileId: ev.projectileId, pos: [...ev.pos] };
+        break;
+      case "fell": {
+        const ko: Extract<GameEvent, { kind: "knockout" }> = { kind: "knockout", victimId: ev.playerId, cause: ev.cause };
+        if (ev.byId) ko.byId = ev.byId;
+        event = ko;
+        this.flow.playerFell(ev.playerId, ev.byId); // eliminate in a round, respawn otherwise
+        break;
+      }
+      default:
+        break; // blastHit, blockHit, grabbed, released, pound: visible through snapshots/blockDelta
     }
-    p.ackSeq = input.seq;
-    const dt = TICK_MS / 1000;
-    const vx = input.move[0] * PHYSICS.moveSpeed;
-    const vz = input.move[1] * PHYSICS.moveSpeed;
-    s.vel[0] = vx;
-    s.vel[1] = 0;
-    s.vel[2] = vz;
-    s.pos[0] += vx * dt;
-    s.pos[2] += vz * dt;
-    s.yaw = Math.atan2(Math.sin(input.yaw), Math.cos(input.yaw));
-    s.anim = vx !== 0 || vz !== 0 ? "run" : "idle";
+    if (event) this.broadcast({ t: "event", event });
+  }
+
+  /**
+   * Forward MatchFlow output (vote/round/results messages, lobby refreshes) in order.
+   * `lobbyFollows`: the caller broadcasts a lobby right after, so skip the flow's lobby refreshes.
+   */
+  private drainFlow(lobbyFollows = false): void {
+    // A match is running: ready flags only mean something in the lobby (clear before any lobby goes out).
+    if (this.flow.phase !== "lobby") for (const p of this.players.values()) p.ready = false;
+    for (const o of this.flow.drain()) {
+      if (o.kind === "broadcast") this.broadcast(o.msg);
+      else if (!lobbyFollows) this.broadcast(this.lobbyMsg());
+    }
   }
 
   private sendSnapshots(): void {
-    const players = this.playerStates();
+    // Pack once per snapshot; only ackSeq differs per client.
+    const packed: PackedPlayer[] = [];
+    for (const p of this.players.values()) packed.push(packPlayer(p.state));
+    const serverTime = this.clock();
     for (const p of this.players.values()) {
-      this.sink.send(p.sessionId, { t: "snapshot", tick: this.tickNum, ackSeq: p.ackSeq, players, serverTime: Date.now() });
+      this.sink.send(p.sessionId, { t: "snapshot", tick: this.tickNum, ackSeq: p.ackSeq, serverTime, p: packed });
     }
   }
 
@@ -378,20 +487,24 @@ export class Match {
     this.broadcast({ t: "blockDelta", tick: this.tickNum, changes });
   }
 
-  /** Replace the island (e.g. round start): resets the delta log and re-sends worldInit to everyone. */
+  /** Replace the island (round start / back to lobby): resets the delta log, rebuilds physics, re-sends worldInit. */
   loadIsland(island: IslandJson): void {
     this.island = island;
+    this.spawnCursor = 0;
     this.unsubscribeWorld();
     this.world.loadIsland(island);
     this.deltaLog.clear();
     this.pending = [];
     this.unsubscribeWorld = this.world.onDelta((ds) => this.recordDeltas(ds));
+    this.sim.rebuildTerrain();
     this.broadcast(this.worldInitMsg());
   }
 
   dispose(): void {
     this.unsubscribeWorld();
+    this.sim.dispose();
     this.players.clear();
+    this.statesById.clear();
     this.sessions.clear();
   }
 

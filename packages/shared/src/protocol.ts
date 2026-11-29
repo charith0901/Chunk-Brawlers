@@ -9,6 +9,7 @@
  *
  * 2026-11-29: added welcome.serverTime?, snapshot.serverTime?, voteOptions.modes?, roundStart.modeName?
  *   (all optional, additive). Affects: server (should fill them), ui (consumes). Request: ui-to-architect-vote-meta-and-clock.
+ * 2026-11-29: added worldInit.tick? (additive). Affects: server (fills), qa (orders reloads vs checkpoints).
  * 2026-11-29: added GameEvent "thrown" and "projectileEnd" (additive). Affects: server (forward from
  *   @cb/gameplay SimEvents in N-4), render (draw arcs), ui (killfeed). Request: gameplay-to-architect-throw-events-and-tuning.
  */
@@ -60,8 +61,11 @@ export type GameEvent =
 export type ServerMsg =
   /** First message after join. */
   | { t: "welcome"; playerId: string; tick: number; roomCode: string; serverTime?: number }
-  /** Full world state, sent on join and at each round start. */
-  | { t: "worldInit"; islandId: string; island: IslandJson; deltas: BlockDelta[] }
+  /**
+   * Full world state, sent on join and at each round start.
+   * tick = the last server tick fully simulated before this island state (added for N-4 / QA desync checks).
+   */
+  | { t: "worldInit"; islandId: string; island: IslandJson; deltas: BlockDelta[]; tick?: number }
   /** Incremental block changes. Small: only what changed this tick. */
   | { t: "blockDelta"; tick: number; changes: BlockDelta[] }
   /** Player states. ackSeq = last input seq processed for the *receiving* client. */

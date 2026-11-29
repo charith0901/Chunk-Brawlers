@@ -136,7 +136,7 @@ describe("BrawlRoom over sockets", () => {
 
     // A streams inputs at ~30 Hz; B sends none.
     let seq = 0;
-    const timer = setInterval(() => a.send({ t: "input", ...emptyInput(++seq), move: [1, 0] }), 1000 / 30);
+    const timer = setInterval(() => a.send({ t: "input", ...emptyInput(++seq), move: [-1, 0] }), 1000 / 30); // toward the centre
     try {
       const start = performance.now();
       const from = a.received.length;
@@ -157,7 +157,7 @@ describe("BrawlRoom over sockets", () => {
     expect(b.of("snapshot").at(-1)!.ackSeq).toBe(-1);
     const aId = a.of("welcome")[0]!.playerId;
     const moved = lastA.players.find((p) => p.id === aId)!;
-    expect(moved.pos[0]).toBeGreaterThan(makeSampleIsland().spawns[0]![0] + 5);
+    expect(moved.pos[0]).toBeLessThan(makeSampleIsland().spawns[0]![0] - 5);
   });
 
   it("a late joiner's worldInit matches the server world and the early client's mirror", async () => {

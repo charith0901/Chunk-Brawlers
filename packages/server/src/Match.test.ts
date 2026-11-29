@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { BlockType, CRUMBLE_MS, TICK_MS, TICK_RATE, emptyInput, type ServerMsg, type ServerMsgOf } from "@cb/shared";
+import { beforeAll, describe, expect, it } from "vitest";
+import { BlockType, CRUMBLE_MS, TICK_MS, TICK_RATE, emptyInput, isWireSnapshot, unpackSnapshot, type ServerMsg, type ServerMsgOf } from "@cb/shared";
+import { initPhysics } from "@cb/gameplay";
 import { makeSampleIsland } from "@cb/shared/mocks";
 import { INPUT_RATE_LIMIT, Match } from "./Match.js";
 import { StubWorld } from "./testing/StubWorld.js";
@@ -15,7 +16,7 @@ function setup() {
     world: new StubWorld(),
     seed: 7,
     now: () => clock,
-    sink: { send: (s, m) => void (inbox.get(s) ?? inbox.set(s, []).get(s)!).push(m) },
+    sink: { send: (s, m) => void (inbox.get(s) ?? inbox.set(s, []).get(s)!).push(isWireSnapshot(m) ? unpackSnapshot(m) : m) },
   });
   const msgs = (s: string) => inbox.get(s) ?? [];
   const ofType = <T extends ServerMsg["t"]>(s: string, t: T) =>
@@ -28,6 +29,8 @@ function setup() {
     match.handleMessage(s, "input", { t: "input", ...emptyInput(seq), move });
   return { match, island, inbox, msgs, ofType, join, input, advance: (ms: number) => (clock += ms) };
 }
+
+beforeAll(() => initPhysics());
 
 describe("Match (pure)", () => {
   it("join sends welcome, worldInit, then lobby; others get lobby", () => {
@@ -83,11 +86,19 @@ describe("Match (pure)", () => {
     expect(match.playerCount).toBe(1);
   });
 
-  it("ready updates the lobby", () => {
+  it("ready updates the lobby; when everyone is ready the match starts with a vote", () => {
     const { match, ofType, join } = setup();
     join("a");
+    join("b");
     match.handleMessage("a", "ready", { t: "ready", ready: true });
-    expect(ofType("a", "lobby").at(-1)!.players[0]!.ready).toBe(true);
+    expect(ofType("b", "lobby").at(-1)!.players.map((p) => p.ready)).toEqual([true, false]);
+    expect(match.flow.phase).toBe("lobby");
+    match.handleMessage("b", "ready", { t: "ready", ready: true });
+    expect(match.flow.phase).toBe("voting");
+    const opts = ofType("a", "voteOptions").at(-1)!;
+    expect(opts.modes?.[0]?.name).toBeTruthy();
+    expect(ofType("a", "lobby").at(-1)).toMatchObject({ phase: "voting", round: 1 });
+    expect(ofType("a", "lobby").at(-1)!.players.every((p) => !p.ready)).toBe(true);
   });
 
   it("runs fixed steps from accumulated time and sends 20 snapshots per 30 ticks", () => {
@@ -103,17 +114,20 @@ describe("Match (pure)", () => {
     expect(match.tick - t).toBeLessThanOrEqual(5);
   });
 
-  it("stub movement consumes one input per tick and acks its seq", () => {
+  it("gameplay movement consumes one input per tick and acks its seq", () => {
     const { match, ofType, join, input } = setup();
     join("a");
     join("b");
+    for (let i = 0; i < 10; i++) match.step(); // land on the island
     const start = match.playerStates()[0]!.pos[0];
-    for (let seq = 1; seq <= 6; seq++) input("a", seq, [1, 0]);
+    for (let seq = 1; seq <= 6; seq++) input("a", seq, [-1, 0]); // toward the island centre
     input("a", 3); // stale
     expect(match.stats.droppedStale).toBe(1);
     for (let i = 0; i < 6; i++) match.step();
     const a = match.playerStates()[0]!;
-    expect(a.pos[0] - start).toBeCloseTo(6 * 6 * (TICK_MS / 1000), 6);
+    expect(a.pos[0]).toBeLessThan(start - 0.2);
+    expect(a.status).toBe("alive");
+    for (let i = 0; i < 3; i++) match.step(); // make sure a snapshot went out after the last input
     expect(ofType("a", "snapshot").at(-1)!.ackSeq).toBe(6);
     expect(ofType("b", "snapshot").at(-1)!.ackSeq).toBe(-1);
   });

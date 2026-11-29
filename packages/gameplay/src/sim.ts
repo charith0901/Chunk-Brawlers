@@ -50,6 +50,12 @@ type PhysicsWorld = InstanceType<typeof RAPIER.World>;
 const HALF_HEIGHT = PHYSICS.playerHeight / 2;
 /** Gap kept between the player box and terrain, so coplanar seams never register as hits. */
 const SKIN = TUNING.skin;
+/**
+ * Spawns/teleports are lifted this far so a body placed exactly on a block top (island spawn points
+ * are surface-flush) starts with a gap and settles at SKIN. Flush with zero gap, the per-axis
+ * horizontal casts snag on the next block's top edge and the player can't walk (found in N-4).
+ */
+const SPAWN_LIFT = 0.05;
 const IDENTITY = { x: 0, y: 0, z: 0, w: 1 };
 const COS_AIM = Math.cos(COMBAT.autoAimCone);
 const PUNCH_TILT = (35 * Math.PI) / 180;
@@ -242,7 +248,7 @@ export class Sim {
     const state: PlayerState = {
       id,
       name: opts.name ?? id,
-      pos: [spawn[0], spawn[1], spawn[2]],
+      pos: [spawn[0], spawn[1] + SPAWN_LIFT, spawn[2]],
       vel: [0, 0, 0],
       yaw: 0,
       status: "alive",
@@ -299,7 +305,7 @@ export class Sim {
     this.dropHeld(r, "reset");
     const s = r.state;
     s.pos[0] = pos[0];
-    s.pos[1] = pos[1];
+    s.pos[1] = pos[1] + SPAWN_LIFT;
     s.pos[2] = pos[2];
     s.vel[0] = s.vel[1] = s.vel[2] = 0;
     s.grounded = false;

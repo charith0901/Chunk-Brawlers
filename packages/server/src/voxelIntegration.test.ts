@@ -2,12 +2,15 @@
  * Architect integration test (Phase 1 wrap-up): Match running on the real @cb/world VoxelWorld.
  * Clients mirror the world using VoxelWorld.applyDeltas, exactly as client-app will.
  */
-import { describe, expect, it } from "vitest";
-import { BlockType, CRUMBLE_MS, TICK_MS, createRng, decodeIslandRle, type ServerMsg, type ServerMsgOf } from "@cb/shared";
+import { beforeAll, describe, expect, it } from "vitest";
+import { BlockType, CRUMBLE_MS, TICK_MS, createRng, decodeIslandRle, isWireSnapshot, unpackSnapshot, type ServerMsg, type ServerMsgOf } from "@cb/shared";
+import { initPhysics } from "@cb/gameplay";
 import { makeSampleIsland } from "@cb/shared/mocks";
 import { VoxelWorld } from "@cb/world";
 import { Match } from "./Match.js";
 import { defaultRoomDeps } from "./BrawlRoom.js";
+
+beforeAll(() => initPhysics());
 
 describe("Match + VoxelWorld", () => {
   it("defaults to the real VoxelWorld", () => {
@@ -19,7 +22,7 @@ describe("Match + VoxelWorld", () => {
     const island = makeSampleIsland();
     const match = new Match({
       roomCode: "ABCD", island, world: new VoxelWorld(), seed: 3, now: () => 0,
-      sink: { send: (s, m) => void (inbox.get(s) ?? inbox.set(s, []).get(s)!).push(m) },
+      sink: { send: (s, m) => void (inbox.get(s) ?? inbox.set(s, []).get(s)!).push(isWireSnapshot(m) ? unpackSnapshot(m) : m) },
     });
     const of = <T extends ServerMsg["t"]>(s: string, t: T) =>
       (inbox.get(s) ?? []).filter((m): m is ServerMsgOf<T> => m.t === t);

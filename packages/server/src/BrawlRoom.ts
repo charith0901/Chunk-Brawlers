@@ -9,9 +9,9 @@
  * joinOrCreate cannot drop a stranger into a private room.
  */
 import { Room, type Client, type Delayed } from "@colyseus/core";
-import { MVP_MAX_PLAYERS, TICK_MS, type IWorld, type IslandJson, type ServerMsg } from "@cb/shared";
+import { MVP_MAX_PLAYERS, TICK_MS, type IWorld, type IslandJson } from "@cb/shared";
 import { makeSampleIsland } from "@cb/shared/mocks";
-import { Match } from "./Match.js";
+import { Match, type OutMsg } from "./Match.js";
 import { RoomCodeRegistry } from "./roomCode.js";
 import { VoxelWorld } from "@cb/world";
 
@@ -91,7 +91,7 @@ export class BrawlRoom extends Room<{ metadata: { code: string } }> {
       world: this.deps.createWorld(),
       seed: this.deps.seed(),
       sink: {
-        send(sessionId: string, msg: ServerMsg) {
+        send(sessionId: string, msg: OutMsg) {
           clients.get(sessionId)?.send(msg.t, msg);
         },
       },

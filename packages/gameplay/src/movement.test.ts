@@ -199,3 +199,32 @@ describe("G-2 movement", () => {
     expect(sim.getState("p1").grounded).toBe(true);
   });
 });
+
+describe("spawning flush on a block top (N-4 regression)", () => {
+  it("a player spawned exactly on the surface can walk across block edges", async () => {
+    const { initPhysics, createSim } = await import("./index.js");
+    const { VoxelWorld } = await import("@cb/world");
+    const { makeSampleIsland } = await import("@cb/shared/mocks");
+    const { emptyInput } = await import("@cb/shared");
+    await initPhysics();
+    const w = new VoxelWorld();
+    w.loadIsland(makeSampleIsland());
+    const sim = createSim(w);
+    // Sample island spawns sit exactly on the dirt top (y = 6).
+    const s = sim.addPlayer("p1", [18, 6, 12]);
+    for (let i = 1; i <= 30; i++) {
+      sim.applyInput("p1", { ...emptyInput(i), move: [-1, 0] });
+      sim.step();
+    }
+    expect(s.pos[0]).toBeLessThan(14); // walked ~5 blocks, not stuck at the first edge (17.41)
+    expect(s.grounded).toBe(true);
+    sim.teleport("p1", [18, 6, 10.5]);
+    const x0 = s.pos[0];
+    for (let i = 31; i <= 60; i++) {
+      sim.applyInput("p1", { ...emptyInput(i), move: [-1, 0] });
+      sim.step();
+    }
+    expect(s.pos[0]).toBeLessThan(x0 - 3);
+    sim.dispose();
+  });
+});

@@ -18,6 +18,8 @@ import {
   ROOM_NAME,
   createRng,
   isServerMsg,
+  isWireSnapshot,
+  unpackSnapshot,
   type ClientMsg,
   type ServerMsg,
   type ServerMsgOf,
@@ -188,6 +190,8 @@ export class BotClient {
   private onMessage(type: string, payload: unknown): void {
     bump(this.inbound, type, this.frameBytes);
     this.frameBytes = 0;
+    // Snapshots travel packed since N-5; decode to the logical message.
+    if (type === "snapshot" && isWireSnapshot(payload)) payload = unpackSnapshot(payload);
     if (!isServerMsg(payload) || payload.t !== type) {
       this.errors.push(`bad server message under type ${type}`);
       return;
@@ -198,7 +202,8 @@ export class BotClient {
   private handle(msg: ServerMsg): void {
     // Checkpoints: anything from a later tick (or a world reload) means the checkpoint tick is complete.
     if (this.captures.length > 0) {
-      const t = msg.t === "blockDelta" ? msg.tick - 1 : msg.t === "snapshot" ? msg.tick - 1 : msg.t === "worldInit" ? Infinity : -Infinity;
+      // worldInit.tick = last tick fully simulated before the reload (older servers: unknown → Infinity).
+      const t = msg.t === "blockDelta" ? msg.tick - 1 : msg.t === "snapshot" ? msg.tick - 1 : msg.t === "worldInit" ? (msg.tick ?? Infinity) : -Infinity;
       this.resolveCaptures(t);
     }
 

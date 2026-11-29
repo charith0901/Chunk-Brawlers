@@ -1,6 +1,6 @@
 /** Test helper: an @colyseus/sdk client that records every server message in arrival order. */
 import { Client, type Room } from "@colyseus/sdk";
-import { ROOM_NAME, type ClientMsg, type ServerMsg, type ServerMsgOf } from "@cb/shared";
+import { ROOM_NAME, isWireSnapshot, unpackSnapshot, type ClientMsg, type ServerMsg, type ServerMsgOf } from "@cb/shared";
 
 export interface Received {
   at: number;
@@ -11,7 +11,9 @@ export class TestClient {
   readonly received: Received[] = [];
   private constructor(readonly room: Room) {
     room.onMessage("*", (_type: string | number, payload: unknown) => {
-      this.received.push({ at: performance.now(), msg: payload as ServerMsg });
+      // Snapshots travel packed (N-5); store the decoded logical message.
+      const msg = isWireSnapshot(payload) ? unpackSnapshot(payload) : (payload as ServerMsg);
+      this.received.push({ at: performance.now(), msg });
     });
   }
 

@@ -1,0 +1,195 @@
+/**
+ * OWNER: Architect. A-1: the real game client. Wires network ↔ world mirror ↔ prediction ↔ render ↔ input ↔ UI.
+ *
+ *   UI join screen ──onJoin──▶ Colyseus create/join (room code in options) ──▶ send {t:"join"}
+ *   server msgs ──▶ decode packed snapshots ──▶ world mirror / renderer / predictor / UI
+ *   input sampler (30 Hz) ──▶ send {t:"input"} + predict locally
+ *   rAF ──▶ renderer.setLocalPlayer(predicted) + setLook + frame
+ *
+ * Server URL: ws://<page host>:2567 by default, or ?server=ws://host:port.
+ */
+import { Client, type Room } from "@colyseus/sdk";
+import {
+  ROOM_NAME,
+  SERVER_PORT,
+  emptyInput,
+  isServerMsg,
+  isWireSnapshot,
+  unpackSnapshot,
+  type ClientMsg,
+  type InputFrame,
+  type MatchPhase,
+  type PlayerState,
+  type ServerMsg,
+} from "@cb/shared";
+import { makeSampleIsland } from "@cb/shared/mocks";
+import { VoxelWorld } from "@cb/world";
+import { Predictor, createSim, initPhysics, type Sim } from "@cb/gameplay";
+import { createRenderer } from "@cb/render";
+import { createInput, startSampling } from "@cb/input";
+import { createUI, type JoinRequest } from "@cb/ui";
+
+export interface GameClient {
+  dispose(): void;
+}
+
+function serverUrl(): string {
+  const fromQuery = new URLSearchParams(location.search).get("server");
+  if (fromQuery) return fromQuery;
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  return `${proto}://${location.hostname || "localhost"}:${SERVER_PORT}`;
+}
+
+export function startGame(appEl: HTMLElement, uiEl: HTMLElement): GameClient {
+  const physicsReady = initPhysics();
+
+  // The client's mirror of the server world. Only ever changed by server messages.
+  const world = new VoxelWorld();
+  world.loadIsland(makeSampleIsland()); // backdrop behind the join screen
+  const renderer = createRenderer(appEl, world);
+  const input = createInput(renderer.canvas);
+
+  let room: Room | null = null;
+  let myId: string | null = null;
+  let phase: MatchPhase = "lobby";
+  let clockOffset = 0; // serverTime - Date.now()
+  let sim: Sim | null = null;
+  let predictor: Predictor | null = null;
+  const meta = new Map<string, { name: string; skin: string }>();
+  let joining = false;
+
+  const ui = createUI(
+    uiEl,
+    {
+      onJoin: (req) => void join(req),
+      onReady: (ready) => send({ t: "ready", ready }),
+      onVote: (modeId) => send({ t: "vote", modeId }),
+    },
+    { now: () => Date.now() + clockOffset },
+  );
+
+  function send(msg: ClientMsg): void {
+    room?.send(msg.t, msg);
+  }
+
+  async function join(req: JoinRequest): Promise<void> {
+    if (joining || room) return;
+    joining = true;
+    try {
+      const client = new Client(serverUrl());
+      room = req.roomCode ? await client.join(ROOM_NAME, { code: req.roomCode }) : await client.create(ROOM_NAME, {});
+    } catch (err) {
+      console.warn("[cb] join failed", err);
+      ui.showError(
+        req.roomCode
+          ? `Couldn't join room ${req.roomCode}. Check the code, or the room may be full.`
+          : `Can't reach the game server at ${serverUrl()}. Is it running? (pnpm dev:server)`,
+      );
+      return;
+    } finally {
+      joining = false;
+    }
+    // Handshake (docs/contracts.md): register handlers first, then send join.
+    room.onMessage("*", (type: string | number, payload: unknown) => onServer(type, payload));
+    room.onLeave((code: number) => {
+      console.info("[cb] left room", code);
+      room = null;
+      myId = null;
+      predictor = null;
+      ui.announce("Disconnected from the server. Refresh to rejoin.");
+    });
+    send({ t: "join", name: req.name });
+  }
+
+  async function ensurePredictor(me: PlayerState): Promise<void> {
+    if (predictor || !myId) return;
+    await physicsReady;
+    if (predictor || !myId) return;
+    sim = createSim(world, { authoritative: false });
+    predictor = new Predictor(sim, myId, me.pos);
+    sim.setState(myId, me);
+  }
+
+  function onServer(type: string | number, payload: unknown): void {
+    // Snapshots travel packed (N-5); names/skins come from the lobby.
+    const raw = type === "snapshot" && isWireSnapshot(payload) ? unpackSnapshot(payload, (id) => meta.get(id)) : payload;
+    if (!isServerMsg(raw)) return;
+    const msg: ServerMsg = raw;
+
+    switch (msg.t) {
+      case "welcome":
+        myId = msg.playerId;
+        if (msg.serverTime !== undefined) clockOffset = msg.serverTime - Date.now();
+        break;
+      case "worldInit":
+        world.loadIsland(msg.island);
+        world.applyDeltas(msg.deltas);
+        renderer.reloadWorld();
+        sim?.rebuildTerrain();
+        break;
+      case "blockDelta":
+        world.applyDeltas(msg.changes); // renderer + client sim terrain follow via world.onDelta
+        break;
+      case "lobby":
+        phase = msg.phase;
+        for (const p of msg.players) meta.set(p.id, { name: p.name, skin: p.skin });
+        break;
+      case "snapshot": {
+        if (msg.serverTime !== undefined) {
+          // Smooth the clock offset (snapshots arrive with jitter).
+          clockOffset += (msg.serverTime - Date.now() - clockOffset) * 0.1;
+        }
+        renderer.setPlayers(msg.players, myId);
+        const me = myId ? msg.players.find((p) => p.id === myId) : undefined;
+        if (me) {
+          if (predictor) predictor.reconcile(me, msg.ackSeq);
+          else void ensurePredictor(me);
+        }
+        break;
+      }
+      case "event":
+        renderer.onEvent(msg.event);
+        break;
+      default:
+        break;
+    }
+    ui.handleServerMsg(msg);
+  }
+
+  // Inputs: sample at INPUT_RATE, send, and predict locally with the same frame.
+  const stopSampling = startSampling(input, () => input.getLook().yaw, (sampled) => {
+    if (!room || !myId) return;
+    // Movement is frozen server-side during the countdown; mirror that so prediction doesn't rubber-band.
+    const frame: InputFrame = phase === "countdown" ? { ...emptyInput(sampled.seq), yaw: sampled.yaw } : sampled;
+    send({ t: "input", ...frame });
+    predictor?.predict(frame);
+  });
+
+  // Render loop.
+  let raf = 0;
+  let last = performance.now();
+  const loop = (now: number) => {
+    const dt = Math.min(100, now - last);
+    last = now;
+    renderer.setLocalPlayer(predictor ? predictor.state : null);
+    const look = input.getLook();
+    renderer.setLook(look.yaw, look.pitch);
+    renderer.frame(dt);
+    raf = requestAnimationFrame(loop);
+  };
+  raf = requestAnimationFrame(loop);
+
+  console.info(`[cb] game client ready; server ${serverUrl()}`);
+
+  return {
+    dispose() {
+      cancelAnimationFrame(raf);
+      stopSampling();
+      void room?.leave(true);
+      input.dispose();
+      ui.destroy();
+      sim?.dispose();
+      renderer.dispose();
+    },
+  };
+}

@@ -1,13 +1,14 @@
 /**
  * OWNER: Architect. Thin integration shell: wires render + input + ui + network.
- * Until A-1 (real networking) lands, it runs the packages' mock demos:
- *   /            → 3D render demo (island crumbling under fake server traffic)
- *   /?demo=ui    → render demo with the UI screens cycling on top
- *   /?demo=log   → Phase 0 text log of the raw mock streams
+ *   /                → the game (needs `pnpm dev:server`); ?server=ws://host:port to point elsewhere
+ *   /?demo=render    → 3D render demo (island crumbling under fake server traffic)
+ *   /?demo=ui        → render demo with the UI screens cycling on top
+ *   /?demo=log       → Phase 0 text log of the raw mock streams
  */
 import { fakeBlockDeltaStream, fakeSnapshots, makeSampleIsland } from "@cb/shared/mocks";
 import { runRenderDemo } from "@cb/render";
 import { runDemo as runUiDemo } from "@cb/ui";
+import { startGame } from "./game.js";
 
 const demo = new URLSearchParams(location.search).get("demo");
 const app = document.getElementById("app")!;
@@ -28,9 +29,11 @@ if (demo === "log") {
     if (d.changes.length) write(`[blockDelta] tick ${d.tick}: ${JSON.stringify(d.changes)}`);
     if (++frames % 30 === 0) write(`[snapshot] tick ${s.tick}: p0 at ${s.players[0]!.pos.map((n: number) => n.toFixed(1)).join(",")}`);
   }, 1000 / 30);
-} else {
+} else if (demo === "render" || demo === "ui") {
   runRenderDemo(app);
   if (demo === "ui") runUiDemo(ui, { stepMs: 4000 });
+} else {
+  startGame(app, ui);
 }
 
-console.info(`[cb] client shell running (${demo ?? "render"} demo)`);
+console.info(`[cb] client shell running (${demo ? `${demo} demo` : "game"})`);
