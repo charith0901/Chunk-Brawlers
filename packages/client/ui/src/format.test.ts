@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   cleanName, cleanRoomCode, dangerLevel, formatClock, inviteLink, knockbackColor, knockoutText,
-  modeName, ordinal, prettifyId, roomCodeFromUrl, secondsLeft, skinColor,
+  formatScore, MODE_INFO, modeName, ordinal, prettifyId, roomCodeFromUrl, secondsLeft, skinColor,
 } from "./format.js";
 
 describe("format", () => {
@@ -45,6 +45,17 @@ describe("format", () => {
     expect(modeName("last-block-standing")).toBe("Last Block Standing");
     expect(modeName("super-secret_mode")).toBe("Super Secret Mode");
     expect(prettifyId("")).toBe("");
+  });
+
+  it("knows the Phase 4 modes, each with a short blurb", () => {
+    for (const id of ["last-block-standing", "king-of-the-hill", "meteor-shower", "dig-down"]) {
+      expect(MODE_INFO[id]?.name).toBeTruthy();
+      expect(MODE_INFO[id]!.description.length).toBeGreaterThan(10);
+      expect(MODE_INFO[id]!.description.length).toBeLessThanOrEqual(60);
+    }
+    expect(modeName("meteor-shower")).toBe("Meteor Shower");
+    expect(formatScore(3)).toBe("3");
+    expect(formatScore(7.26)).toBe("7.3");
   });
 
   it("ordinals", () => {

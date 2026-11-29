@@ -67,12 +67,20 @@ export function knockbackColor(pct: number): string {
   return `hsl(${hue}, ${sat}%, ${light}%)`;
 }
 
-/** Known mode display names. Unknown ids are prettified ("king-of-the-hill" → "King Of The Hill"). */
-export const MODE_INFO: Record<string, { name: string; description: string }> = {
+/**
+ * Known mode display info. The server also sends names in `voteOptions.modes` / `roundStart.modeName`
+ * and those win (see UIContext.modeName); this table is the fallback, and unknown ids are prettified
+ * ("king-of-the-hill" → "King Of The Hill"). `highlight` words the `ModeHudData.highlightId` line,
+ * e.g. "Toast is King"; without it the line is just the crown and the name.
+ */
+export const MODE_INFO: Record<string, { name: string; description: string; highlight?: string }> = {
   "last-block-standing": { name: "Last Block Standing", description: "The island crumbles. Be the last one on it." },
-  "king-of-the-hill": { name: "King of the Hill", description: "Hold the peak to score. Shove everyone else off." },
+  "king-of-the-hill": {
+    name: "King of the Hill", description: "Hold the hill to score. Shove everyone else off.", highlight: "is King",
+  },
+  "meteor-shower": { name: "Meteor Shower", description: "Watch the sky. Dodge the shadows before they land." },
   "dig-down": { name: "Dig Down", description: "Punch through the layers. First to the bottom wins." },
-  "hot-potato": { name: "Hot Potato", description: "Don't be holding the TNT when it blows." },
+  "hot-potato": { name: "Hot Potato", description: "Don't be holding the TNT when it blows.", highlight: "has the TNT" },
   "tnt-rain": { name: "TNT Rain", description: "It's raining TNT. Keep moving." },
 };
 
@@ -113,7 +121,14 @@ export function skinColor(skin: string): string {
   return `hsl(${hue}, 75%, 60%)`;
 }
 
+/** Text glyphs (not emoji), so they render in the UI font everywhere. Labels never depend on them. */
 export const CROWN = "♛";
+export const HAZARD_GLYPH = "☄";
+
+/** Mode score for the mini scoreboard: integers as-is, otherwise one decimal. */
+export function formatScore(n: number): string {
+  return Number.isInteger(n) ? String(n) : n.toFixed(1);
+}
 
 type Knockout =Extract<GameEvent, { kind: "knockout" }>;
 

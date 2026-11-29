@@ -1,5 +1,6 @@
 /** Shared state + environment handed to every screen. The facade (ui.ts) keeps `state` up to date. */
 import type { ServerMsg, ServerMsgOf } from "@cb/shared";
+import { modeDescription, modeName } from "./format.js";
 
 export interface JoinRequest {
   name: string;
@@ -18,6 +19,8 @@ export interface Screen {
   mount(root: HTMLElement): void;
   update(msg: ServerMsg): void;
   unmount(): void;
+  /** Optional: `state.touch` flipped while mounted (U-5 touch layout). */
+  layoutChanged?(): void;
 }
 
 export interface UIState {
@@ -34,10 +37,12 @@ export interface UIState {
   matchEnd?: ServerMsgOf<"matchEnd">;
   /** id → display name, from lobby and snapshot messages. */
   names: Map<string, string>;
+  /** Touch layout active (document root has class `cb-touch`, or UIOptions.touch). Not server state. */
+  touch: boolean;
 }
 
 export function initialState(): UIState {
-  return { voteTally: {}, modeHud: {}, myKnockback: 0, names: new Map() };
+  return { voteTally: {}, modeHud: {}, myKnockback: 0, names: new Map(), touch: false };
 }
 
 export interface UIEnv {
@@ -56,14 +61,24 @@ export interface UIContext {
   env: UIEnv;
   /** Display name for a player id (falls back to the id). */
   name(id: string): string;
+  /** Mode display name: server-sent (roundStart.modeName, voteOptions.modes) first, then MODE_INFO, then the prettified id. */
+  modeName(id: string): string;
+  /** Mode blurb: voteOptions.modes first, then MODE_INFO, else "". */
+  modeDescription(id: string): string;
 }
 
 export function createContext(callbacks: UICallbacks, env: UIEnv, state: UIState = initialState()): UIContext {
+  const serverInfo = (id: string) => state.voteOptions?.modes?.find((m) => m.id === id);
   return {
     state,
     callbacks,
     env,
     name: (id) => state.names.get(id) ?? id,
+    modeName(id) {
+      if (state.round?.modeId === id && state.round.modeName) return state.round.modeName;
+      return serverInfo(id)?.name || modeName(id);
+    },
+    modeDescription: (id) => serverInfo(id)?.description || modeDescription(id),
   };
 }
 

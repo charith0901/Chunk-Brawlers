@@ -26,7 +26,17 @@ export const ERROR_MS = 5_000;
 export interface UIOptions extends Partial<UIEnv> {
   /** Rewrite the address bar to `?room=CODE` after `welcome`, so the URL itself is the invite. Default true. */
   syncUrl?: boolean;
+  /**
+   * Force the touch layout on/off. Default: follow the document root's `cb-touch` class
+   * (client-app sets it on touch devices), re-checked whenever that class changes.
+   */
+  touch?: boolean;
 }
+
+/** Class client-app puts on <html> for touch devices. */
+export const TOUCH_ROOT_CLASS = "cb-touch";
+/** Class the UI container gets while the touch layout is active (styles.ts keys off it). */
+export const TOUCH_LAYOUT_CLASS = "cb-layout-touch";
 
 export interface UI {
   /** Feed every message from the server here. */
@@ -38,6 +48,8 @@ export interface UI {
   /** Local big-text announcement (same style as server `announce` events). */
   announce(text: string): void;
   readonly screen: ScreenName;
+  /** "touch" while the touch layout is active (keeps the HUD out of the touch-control zones). */
+  readonly layout: "touch" | "pointer";
   readonly state: Readonly<UIState>;
   /** Remove all DOM and timers. */
   destroy(): void;
@@ -140,6 +152,23 @@ export function createUI(root: HTMLElement, callbacks: Partial<UICallbacks> = {}
   };
 
   let current: ScreenName = "join";
+
+  const docRoot = root.ownerDocument.documentElement;
+  function applyLayout(): void {
+    const touch = options.touch ?? docRoot.classList.contains(TOUCH_ROOT_CLASS);
+    const changed = touch !== ctx.state.touch;
+    ctx.state.touch = touch;
+    container.classList.toggle(TOUCH_LAYOUT_CLASS, touch);
+    container.setAttribute("data-layout", touch ? "touch" : "pointer");
+    if (changed) screens[current].layoutChanged?.();
+  }
+  applyLayout();
+  let observer: MutationObserver | undefined;
+  if (options.touch === undefined && typeof MutationObserver !== "undefined") {
+    observer = new MutationObserver(() => applyLayout());
+    observer.observe(docRoot, { attributes: true, attributeFilter: ["class"] });
+  }
+
   screens.join.mount(screenLayer);
   const timeouts = new Set<ReturnType<typeof setTimeout>>();
   let destroyed = false;
@@ -213,8 +242,12 @@ export function createUI(root: HTMLElement, callbacks: Partial<UICallbacks> = {}
     get state() {
       return ctx.state;
     },
+    get layout() {
+      return ctx.state.touch ? "touch" : "pointer";
+    },
     destroy(): void {
       if (destroyed) return;
+      observer?.disconnect();
       screens[current].unmount();
       for (const id of timeouts) clearTimeout(id);
       timeouts.clear();

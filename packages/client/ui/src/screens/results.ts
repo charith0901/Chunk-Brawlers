@@ -2,7 +2,7 @@
 import type { ServerMsg } from "@cb/shared";
 import type { Screen, UIContext } from "../context.js";
 import { h, setChildren, setText } from "../dom.js";
-import { CROWN, modeName, ordinal } from "../format.js";
+import { CROWN, ordinal } from "../format.js";
 
 function placementRow(ctx: UIContext, index: number, id: string, gained: string, total?: string): HTMLLIElement {
   return h("li", { class: `cb-placement${id === ctx.state.playerId ? " cb-me" : ""}`, attrs: { "data-player": id } }, [
@@ -24,7 +24,7 @@ export class ResultsScreen implements Screen {
     this.titleEl = h("p", { class: "cb-subtitle", attrs: { "data-cb": "subtitle" } });
     this.list = h("ol", { class: "cb-placements", attrs: { "data-cb": "placements" } });
     this.el = h("div", { class: "cb-screen cb-backdrop cb-results", attrs: { "data-screen": "results" } }, [
-      h("div", { class: "cb-card" }, [h("h2", { class: "cb-title", text: "ROUND OVER" }), this.titleEl, this.list]),
+      h("div", { class: "cb-card cb-interactive" }, [h("h2", { class: "cb-title", text: "ROUND OVER" }), this.titleEl, this.list]),
     ]);
     root.append(this.el);
     this.render();
@@ -43,7 +43,7 @@ export class ResultsScreen implements Screen {
     if (!this.el) return;
     const { roundEnd, round, lobby } = this.ctx.state;
     const parts: string[] = [];
-    if (round) parts.push(modeName(round.modeId));
+    if (round) parts.push(this.ctx.modeName(round.modeId));
     if (lobby && lobby.round > 0) parts.push(`Round ${lobby.round}/${lobby.totalRounds}`);
     setText(this.titleEl, parts.join(" - "));
     const placements = roundEnd?.placements ?? [];
@@ -67,7 +67,7 @@ export class MatchEndScreen implements Screen {
     this.podium = h("div", { class: "cb-podium", attrs: { "data-cb": "podium" } });
     this.list = h("ol", { class: "cb-placements", attrs: { "data-cb": "placements" } });
     this.el = h("div", { class: "cb-screen cb-backdrop cb-results cb-matchend", attrs: { "data-screen": "matchEnd" } }, [
-      h("div", { class: "cb-card" }, [h("h2", { class: "cb-title", text: "MATCH OVER" }), this.winnerEl, this.podium, this.list]),
+      h("div", { class: "cb-card cb-interactive" }, [h("h2", { class: "cb-title", text: "MATCH OVER" }), this.winnerEl, this.podium, this.list]),
     ]);
     root.append(this.el);
     this.render();
