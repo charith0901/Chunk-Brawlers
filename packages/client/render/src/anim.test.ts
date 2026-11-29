@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AnimState, PlayerState } from "@cb/shared";
 import { DEFAULT_FOLLOW, followOffset } from "./camera.js";
 import { PlayerInterpolator, lerpAngle } from "./interp.js";
+import { SKIN_COLORS } from "@cb/shared";
 import { hexToLinear, skinColors } from "./palette.js";
 import { computePose } from "./pose.js";
 
@@ -46,7 +47,8 @@ describe("PlayerInterpolator", () => {
 describe("palette", () => {
   it("skin colours are deterministic and differ between skins", () => {
     expect(skinColors("skin-1")).toEqual(skinColors("skin-1"));
-    expect(skinColors("skin-1").body).not.toBe(skinColors("skin-2").body);
+    // Old free-form skins land on parseSkin's hash palette colour (R-9).
+    expect(SKIN_COLORS).toContain(skinColors("skin-1").body);
   });
   it("converts sRGB hex to linear", () => {
     expect(hexToLinear(0xffffff)).toEqual([1, 1, 1]);

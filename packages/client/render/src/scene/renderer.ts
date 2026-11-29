@@ -5,6 +5,7 @@
 import * as THREE from "three";
 import { BlockType, CHUNK_SIZE, parseChunkKey, type GameEvent, type IWorld, type ModeVisuals, type PlayerState, type Vec3 } from "@cb/shared";
 import { DEFAULT_FOLLOW, followOffset, smoothFactor, type FollowCameraOptions } from "../camera.js";
+import { DEFAULT_BASE, DEFAULT_GRAPHICS, addShakeTrauma, resolveBudgets, resolveGraphics, type GraphicsOptions, type GraphicsSettings, type RenderBase, type RenderBudgets } from "../graphics.js";
 import { PlayerInterpolator } from "../interp.js";
 import { skinColors, themeBlockLinear, themeSpec, type IslandTheme } from "../palette.js";
 import { detectPlacements, playerTeamColor } from "../teamfx.js";
@@ -18,7 +19,7 @@ import { ModeVisualsLayer } from "./modeVisuals.js";
 import { Hazards, Projectiles } from "./projectiles.js";
 import { makeCrackAtlas } from "./textures.js";
 
-export interface RendererOptions {
+export interface RendererOptions extends GraphicsOptions {
   /** Max dirty chunks remeshed per frame (the first build is unlimited). Default 4. */
   maxRemeshPerFrame?: number;
   /** Remote-player interpolation delay. Default 100 ms. */
@@ -33,6 +34,9 @@ export interface RendererOptions {
   maxPuffsPerFrame?: number;
   /** Max block-placement pops per frame (R-8). Default 24. */
   maxPopsPerFrame?: number;
+  // R-9: `quality` ("high" default) and `screenShake` (true default) come from GraphicsOptions. The numeric
+  // options above are the "high" values; lower presets cap/scale them. An explicit `shadows: false` or
+  // `pixelRatio` always wins.
 }
 
 export interface RenderStats {
@@ -78,6 +82,13 @@ export interface GameRenderer {
   setModeVisuals(v: ModeVisuals | null): void;
   /** Client's estimate of serverTime − Date.now() (ms), used to time hazard warnings (impactAt is server epoch ms). */
   setServerClockOffset(ms: number): void;
+  /**
+   * Graphics settings (R-9), applied live (no reload). Missing fields keep their value.
+   * low: no shadows, pixel ratio 1, ~35% particle/puff caps, 2 remeshes/frame, fewer clouds and debris;
+   * medium: 1024 shadow map, pixel ratio ≤ 1.5, ~70% caps; high: full. screenShake false = no camera shake.
+   */
+  setGraphics(opts: GraphicsOptions): void;
+  getGraphics(): GraphicsSettings;
   /** Advance animations/VFX and draw one frame. */
   frame(dtMs: number): void;
   /** Re-read the parent element size (also done automatically via ResizeObserver). */
@@ -87,15 +98,22 @@ export interface GameRenderer {
 }
 
 export function createRenderer(parent: HTMLElement, world: IWorld, opts: RendererOptions = {}): GameRenderer {
-  const maxRemesh = opts.maxRemeshPerFrame ?? 4;
-  const maxPuffs = opts.maxPuffsPerFrame ?? 48;
-  const maxPops = opts.maxPopsPerFrame ?? 24;
+  const base: RenderBase = {
+    shadows: opts.shadows ?? DEFAULT_BASE.shadows,
+    pixelRatio: opts.pixelRatio,
+    maxRemeshPerFrame: opts.maxRemeshPerFrame ?? DEFAULT_BASE.maxRemeshPerFrame,
+    maxPuffsPerFrame: opts.maxPuffsPerFrame ?? DEFAULT_BASE.maxPuffsPerFrame,
+    maxPopsPerFrame: opts.maxPopsPerFrame ?? DEFAULT_BASE.maxPopsPerFrame,
+    maxParticles: DEFAULT_BASE.maxParticles,
+  };
+  let graphics: GraphicsSettings = resolveGraphics(DEFAULT_GRAPHICS, opts);
+  let budgets: RenderBudgets = resolveBudgets(graphics.quality, base, globalThis.devicePixelRatio || 1);
   const camOpts: FollowCameraOptions = { ...DEFAULT_FOLLOW, ...opts.camera };
 
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
-  renderer.setPixelRatio(opts.pixelRatio ?? Math.min(globalThis.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(budgets.pixelRatio);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.shadowMap.enabled = opts.shadows ?? true;
+  renderer.shadowMap.enabled = budgets.shadows;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   const canvas = renderer.domElement;
   canvas.style.display = "block";
@@ -191,9 +209,38 @@ export function createRenderer(parent: HTMLElement, world: IWorld, opts: Rendere
     firstBuild = true;
   }
 
+  /** Every camera-shake source goes through here (R-9 gate: screenShake false = trauma stays 0). */
   function addTrauma(amount: number, at?: THREE.Vector3): void {
     const falloff = at ? Math.max(0, 1 - at.distanceTo(target) / 30) : 1;
-    effects.trauma = Math.min(1, effects.trauma + amount * falloff);
+    effects.trauma = addShakeTrauma(effects.trauma, amount, falloff, graphics.screenShake);
+  }
+
+  function applyBudgets(prevShadows: boolean | null): void {
+    renderer.setPixelRatio(budgets.pixelRatio);
+    renderer.shadowMap.enabled = budgets.shadows;
+    env.setQuality(budgets.shadows, budgets.shadowMapSize, budgets.cloudFraction);
+    effects.setQuality(budgets.maxParticles, budgets.effectScale);
+    if (prevShadows !== null && prevShadows !== budgets.shadows) {
+      // Shadow on/off changes shader variants: recompile materials once (rare, user-initiated).
+      scene.traverse((o) => {
+        const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+        if (Array.isArray(m)) for (const x of m) x.needsUpdate = true;
+        else if (m) m.needsUpdate = true;
+      });
+    }
+    resize();
+  }
+  applyBudgets(null);
+
+  function setGraphics(o: GraphicsOptions): void {
+    const next = resolveGraphics(graphics, o);
+    if (!next.screenShake) effects.trauma = 0;
+    const qualityChanged = next.quality !== graphics.quality;
+    graphics = next;
+    if (!qualityChanged) return;
+    const prevShadows = budgets.shadows;
+    budgets = resolveBudgets(graphics.quality, base, globalThis.devicePixelRatio || 1);
+    applyBudgets(prevShadows);
   }
 
   function onEvent(e: GameEvent): void {
@@ -244,21 +291,21 @@ export function createRenderer(parent: HTMLElement, world: IWorld, opts: Rendere
     let puffs = 0;
     const changes = tracker.drainChanges();
     for (const c of changes) {
-      if (c.type === BlockType.Air && c.prevType !== BlockType.Air && puffs < maxPuffs) {
+      if (c.type === BlockType.Air && c.prevType !== BlockType.Air && puffs < budgets.maxPuffsPerFrame) {
         effects.breakPuff(c.x, c.y, c.z, c.prevType);
         puffs++;
       }
     }
     // Air → solid (R-8): placement pop. Never on the first build after a reload (tracker.reset drops changes too).
     if (!firstBuild && changes.length > 0) {
-      const n = detectPlacements(changes, placed, maxPops);
+      const n = detectPlacements(changes, placed, budgets.maxPopsPerFrame);
       for (let i = 0; i < n; i++) {
         const c = placed[i]!;
         effects.placePop(c.x, c.y, c.z, c.type);
       }
       placed.length = 0;
     }
-    chunks.update(firstBuild ? Infinity : maxRemesh);
+    chunks.update(firstBuild ? Infinity : budgets.maxRemeshPerFrame);
     firstBuild = false;
     effects.updateCrumbling(tracker.crumbling);
 
@@ -285,7 +332,7 @@ export function createRenderer(parent: HTMLElement, world: IWorld, opts: Rendere
     const off = followOffset(yaw, pitch, camOpts);
     camera.position.set(target.x + off[0], target.y + off[1], target.z + off[2]);
     camera.lookAt(target);
-    if (effects.trauma > 0) {
+    if (effects.trauma > 0 && graphics.screenShake) {
       shakeSeed.t += dtMs;
       const s = effects.trauma * effects.trauma * 0.35;
       const t = shakeSeed.t * 0.05;
@@ -330,6 +377,10 @@ export function createRenderer(parent: HTMLElement, world: IWorld, opts: Rendere
     },
     setServerClockOffset(ms) {
       if (Number.isFinite(ms)) clockOffset = ms;
+    },
+    setGraphics,
+    getGraphics() {
+      return { quality: graphics.quality, screenShake: graphics.screenShake };
     },
     frame,
     resize,

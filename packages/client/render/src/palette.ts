@@ -3,7 +3,7 @@
  * Vertex/instance colours in three.js are linear, while BLOCK_DEFS colours are sRGB hex,
  * so everything here converts sRGB → linear once.
  */
-import { BLOCK_DEFS, BLOCK_TYPES, BlockType, type IslandJson } from "@cb/shared";
+import { BLOCK_DEFS, BLOCK_TYPES, BlockType, parseSkin, type Accessory, type IslandJson } from "@cb/shared";
 
 export type RGB = [r: number, g: number, b: number];
 
@@ -60,26 +60,49 @@ export function hashString(s: string): number {
   return h >>> 0;
 }
 
-export interface SkinColors {
-  body: number;
-  limbs: number;
-  head: number;
+/** 0xRRGGBB → HSL (all 0..1). */
+export function hexToHsl(hex: number): [h: number, s: number, l: number] {
+  const r = ((hex >> 16) & 255) / 255, g = ((hex >> 8) & 255) / 255, b = (hex & 255) / 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  if (max === min) return [0, 0, l];
+  const d = max - min;
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h = max === r ? (g - b) / d + (g < b ? 6 : 0) : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  h /= 6;
+  return [h, s, l];
 }
 
-/** Deterministic brawler colours from a skin id. Distinct, saturated, never too dark. */
-export function skinColors(skin: string): SkinColors {
-  // FNV alone barely changes the low bits for "skin-1"/"skin-2"; add a murmur3 finalizer for avalanche.
-  let h = hashString(skin);
-  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
-  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
-  h = (h ^ (h >>> 16)) >>> 0;
-  const hue = (h & 0xffff) / 0x10000;
-  const sat = 0.55 + ((h >>> 16) & 0xff) / 255 * 0.3;
+export interface SkinColors {
+  /** Torso: the palette colour itself (parseSkin(skin).color). */
+  body: number;
+  /** Arms and legs: a darker shade of the body. */
+  limbs: number;
+  /** Head: a lighter, softer tint of the body. */
+  head: number;
+  /** Accessory accent (cap): darker still. */
+  accent: number;
+  accessory: Accessory;
+}
+
+/** Body colour → limb/head/accent shades (R-9). Pure; same hue family, never too dark. */
+export function skinShades(body: number): Omit<SkinColors, "accessory"> {
+  const [h, s, l] = hexToHsl(body);
   return {
-    body: hslToHex(hue, sat, 0.55),
-    limbs: hslToHex(hue + 0.04, sat, 0.4),
-    head: hslToHex(hue + 0.08 * (((h >>> 24) & 1) ? 1 : -1), sat * 0.6, 0.78),
+    body,
+    limbs: hslToHex(h + 0.015, Math.min(1, s * 1.05), Math.max(0.16, l * 0.72)),
+    head: hslToHex(h, s * 0.6, Math.min(0.9, l + (1 - l) * 0.5)),
+    accent: hslToHex(h, Math.min(1, s * 1.1), Math.max(0.12, l * 0.5)),
   };
+}
+
+/**
+ * Brawler colours + accessory from a skin string (R-9): "<colourIndex>:<accessory>" via parseSkin.
+ * Old free-form skins ("skin-4") fall back to parseSkin's stable hash colour and no accessory.
+ */
+export function skinColors(skin: string | undefined | null): SkinColors {
+  const p = parseSkin(skin);
+  return { ...skinShades(p.color), accessory: p.accessory };
 }
 
 // ───────── island themes (R-6) ─────────

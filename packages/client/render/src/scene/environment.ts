@@ -80,6 +80,8 @@ export interface Environment {
   update(dtMs: number, camera: THREE.Camera, focus: THREE.Vector3): void;
   /** Island theme (R-6): sky gradient, fog, cloud-sea tint, lights. */
   setTheme(spec: ThemeSpec): void;
+  /** Graphics quality (R-9): sun shadows on/off + shadow map size, fraction of cloud puffs drawn. */
+  setQuality(shadows: boolean, shadowMapSize: number, cloudFraction: number): void;
   dispose(): void;
 }
 
@@ -174,11 +176,11 @@ export function createEnvironment(scene: THREE.Scene): Environment {
   puffs.frustumCulled = false;
   group.add(puffs);
   let drift = 0;
+  const q = new THREE.Quaternion();
+  const v = new THREE.Vector3();
+  const sv = new THREE.Vector3();
   const writePuffs = () => {
-    const q = new THREE.Quaternion();
-    const v = new THREE.Vector3();
-    const sv = new THREE.Vector3();
-    for (let i = 0; i < n; i++) {
+    for (let i = 0; i < puffs.count; i++) {
       const p = puffBase[i]!;
       let x = p.x + drift * p.speed;
       x = ((x + 260) % 520 + 520) % 520 - 260; // wrap around the island
@@ -218,6 +220,18 @@ export function createEnvironment(scene: THREE.Scene): Environment {
       hemi.intensity = spec.hemiIntensity;
       sun.color.setHex(spec.sun);
       sun.intensity = spec.sunIntensity;
+    },
+    setQuality(shadows, shadowMapSize, cloudFraction) {
+      sun.castShadow = shadows;
+      const size = Math.max(128, Math.round(shadowMapSize));
+      if (sun.shadow.mapSize.x !== size) {
+        sun.shadow.mapSize.set(size, size);
+        sun.shadow.map?.dispose();
+        sun.shadow.map = null; // re-created at the new size on the next shadow pass
+      }
+      // Puffs come in clusters; dropping the tail keeps whole clusters for most of the range.
+      puffs.count = Math.max(0, Math.min(n, Math.round(n * Math.max(0, Math.min(1, cloudFraction)))));
+      writePuffs();
     },
     update(dtMs, camera, focus) {
       time += dtMs / 1000;
