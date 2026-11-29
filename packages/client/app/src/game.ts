@@ -19,6 +19,7 @@ import {
   type ClientMsg,
   type InputFrame,
   type MatchPhase,
+  type ModeHudData,
   type PlayerState,
   type ServerMsg,
 } from "@cb/shared";
@@ -131,24 +132,33 @@ export function startGame(appEl: HTMLElement, uiEl: HTMLElement): GameClient {
         myId = msg.playerId;
         touch?.setVisible(true);
         if (msg.serverTime !== undefined) clockOffset = msg.serverTime - Date.now();
+        renderer.setServerClockOffset(clockOffset);
         break;
       case "worldInit":
         world.loadIsland(msg.island);
         world.applyDeltas(msg.deltas);
-        renderer.reloadWorld();
+        renderer.reloadWorld(msg.island.theme);
         sim?.rebuildTerrain();
         break;
       case "blockDelta":
         world.applyDeltas(msg.changes); // renderer + client sim terrain follow via world.onDelta
         break;
+      case "modeHud":
+        renderer.setModeVisuals((msg.data as ModeHudData).visuals ?? null);
+        break;
+      case "roundEnd":
+        renderer.setModeVisuals(null);
+        break;
       case "lobby":
         phase = msg.phase;
+        if (phase === "lobby" || phase === "voting") renderer.setModeVisuals(null);
         for (const p of msg.players) meta.set(p.id, { name: p.name, skin: p.skin });
         break;
       case "snapshot": {
         if (msg.serverTime !== undefined) {
           // Smooth the clock offset (snapshots arrive with jitter).
           clockOffset += (msg.serverTime - Date.now() - clockOffset) * 0.1;
+          renderer.setServerClockOffset(clockOffset);
         }
         renderer.setPlayers(msg.players, myId);
         const me = myId ? msg.players.find((p) => p.id === myId) : undefined;

@@ -65,9 +65,9 @@ Batch 1 (parallel, no new mechanics; contracts: `ModeHudData`/`ModeVisuals` in s
 | M-4 | Meteor Shower (+ island): telegraphed hazards via emitEvent, craters | Modes | P4 contracts | warnings precede impacts; craters; tests | todo |
 | M-5 | Dig Down (+ thick island, goal portal below) | Modes | P4 contracts | first through the bottom in the goal wins; tests | todo |
 | M-6 | Implement `ModeContext.emitEvent`; LBS also sends `visuals.ring` + `status` | Modes | P4 contracts | server receives events via flow.drain() | todo |
-| R-5 | Mode visuals from `ModeVisuals` (ring, zone, goal portal) + hazard warnings/impacts | Rendering | P4 contracts | visible in demo with mock modeHud/events | todo |
-| R-6 | Island themes (grass/ice/candy/lava/junkyard palettes + sky/sea tint) | Rendering | — | theme switches on worldInit | todo |
-| R-7 | Thrown blocks in flight (`thrown`/`projectileEnd` arcs) | Rendering | — | arc matches gravity; ends on projectileEnd | todo |
+| R-5 | Mode visuals from `ModeVisuals` (ring, zone, goal portal) + hazard warnings/impacts | Rendering | P4 contracts | visible in demo with mock modeHud/events | done |
+| R-6 | Island themes (grass/ice/candy/lava/junkyard palettes + sky/sea tint) | Rendering | — | theme switches on worldInit | done |
+| R-7 | Thrown blocks in flight (`thrown`/`projectileEnd` arcs) | Rendering | — | arc matches gravity; ends on projectileEnd | done |
 | I-3 | Mobile touch controls: joystick, Jump/Punch/Grab/Dive buttons, drag-to-look, auto-follow yaw | Input | — | touch tests; frames pass isClientMsg | done |
 | U-4 | Mode HUD from `ModeHudData` (status line, mini scoreboard, highlight); hide `visuals`; tidy LBS panel | UI | P4 contracts | renders mock data for each new mode | done |
 | U-5 | Mobile layout (small screens, safe areas, no overlap with touch buttons) | UI | I-3 (layout zones) | readable at 375×667 | done |
