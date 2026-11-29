@@ -26,7 +26,7 @@ import { makeSampleIsland } from "@cb/shared/mocks";
 import { VoxelWorld } from "@cb/world";
 import { Predictor, createSim, initPhysics, type Sim } from "@cb/gameplay";
 import { createRenderer } from "@cb/render";
-import { createInput, startSampling } from "@cb/input";
+import { TouchControls, createInputForDevice, startSampling } from "@cb/input";
 import { createUI, type JoinRequest } from "@cb/ui";
 
 export interface GameClient {
@@ -47,7 +47,16 @@ export function startGame(appEl: HTMLElement, uiEl: HTMLElement): GameClient {
   const world = new VoxelWorld();
   world.loadIsland(makeSampleIsland()); // backdrop behind the join screen
   const renderer = createRenderer(appEl, world);
-  const input = createInput(renderer.canvas);
+  // Keyboard/mouse on desktop, on-screen joystick + buttons on touch devices (?input=touch|keyboard to force).
+  const forced = new URLSearchParams(location.search).get("input");
+  const input = createInputForDevice(renderer.canvas, document.body, {
+    mode: forced === "touch" || forced === "keyboard" ? forced : "auto",
+  });
+  const touch = input instanceof TouchControls ? input : null;
+  if (touch) {
+    document.documentElement.classList.add("cb-touch"); // UI keeps its HUD out of the control zones
+    touch.setVisible(false); // shown once we're in a room (keeps the join form clear)
+  }
 
   let room: Room | null = null;
   let myId: string | null = null;
@@ -96,6 +105,7 @@ export function startGame(appEl: HTMLElement, uiEl: HTMLElement): GameClient {
       room = null;
       myId = null;
       predictor = null;
+      touch?.setVisible(false);
       ui.announce("Disconnected from the server. Refresh to rejoin.");
     });
     send({ t: "join", name: req.name });
@@ -119,6 +129,7 @@ export function startGame(appEl: HTMLElement, uiEl: HTMLElement): GameClient {
     switch (msg.t) {
       case "welcome":
         myId = msg.playerId;
+        touch?.setVisible(true);
         if (msg.serverTime !== undefined) clockOffset = msg.serverTime - Date.now();
         break;
       case "worldInit":
