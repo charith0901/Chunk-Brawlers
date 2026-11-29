@@ -84,7 +84,7 @@ Batch 2 (contracts: `InputFrame.place?`, optional ModeContext `blast/giveBlock/c
 | M-9 | Bridge Rush (teams, + long bridge island): flags, captures, team placements | Modes | B2 contracts | capture → team point; teams tiers | todo |
 | M-10 | Builder Panic (+ island): inventory refills, rising lava (`hazardLevel`), below-lava eliminations | Modes | B2 contracts | lava rises; placements by survival | todo |
 | M-7 | Meteor Shower uses `ctx.blast` when available (TNT trick as fallback) | Modes | B2 contracts | no TNT flash with blast | todo |
-| R-8 | Team rings + flags (carried/home), held lit-TNT sparks/glow, block-place pop | Rendering | B2 contracts | demo shows all | todo |
+| R-8 | Team rings + flags (carried/home), held lit-TNT sparks/glow, block-place pop | Rendering | B2 contracts | demo shows all | done |
 | I-4 | `place` binding (F / Q) + touch "Build" button (shown when you have an inventory) | Input/UI | B2 contracts | frames carry place; tests | done |
 | U-6 | Team scoreboard + names/colours, inventory counter, big fuse countdown | Input/UI | B2 contracts | mock HUD tests per mode | done |
 | A-3 | Server: implement new ModeContext host APIs + forward sim events to `flow.simEvent`; client: place input, inventory to touch | Architect | G-5, G-6, M-* | 3 new modes playable | todo |
