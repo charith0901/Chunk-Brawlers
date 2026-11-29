@@ -7,13 +7,21 @@
  * On desktop the band is `display: contents` and the parts are pinned to corners. With the touch
  * layout (`.cb-layout-touch`, see ui.ts) the band becomes a grid in the top 55% of the screen, so
  * nothing covers the joystick / button zones. See styles.ts "Touch layout".
+ *
+ * U-6 (batch 2 modes), all inside existing zones so the touch rules still hold:
+ * - Teams (`visuals.teams` + `teamScores`): a big team scoreboard at the top of the top-centre
+ *   stack, replacing the per-player board, with your team badge. Killfeed names get team colours.
+ * - Inventory (`inventory[me]`): a chunky block counter next to the knockback %, pulsing on change,
+ *   red at 0, with a "F / Q to place" hint on desktop only.
+ * - Fuse (`fuseMs`): a big countdown in the top-centre stack, urgent (red, shaking) under 3 s, counted
+ *   down locally between updates. When the highlighted holder is you the highlight line gets loud.
  */
 import type { GameEvent, ServerMsg } from "@cb/shared";
 import type { Screen, UIContext } from "../context.js";
 import { h, setChildren, setText } from "../dom.js";
 import {
-  CROWN, HAZARD_GLYPH, MODE_INFO, dangerLevel, formatClock, formatScore, knockbackColor, knockoutText,
-  prettifyId, secondsLeft,
+  CROWN, HAZARD_GLYPH, MODE_INFO, dangerLevel, formatClock, formatFuse, formatScore, hexColor, knockbackColor,
+  knockoutParts, prettifyId, secondsLeft,
 } from "../format.js";
 
 export const KILLFEED_MAX = 5;
@@ -27,7 +35,28 @@ export const STATUS_MAX = 80;
 /** A hazard warning is dropped after this long even if its impact never arrives. */
 export const HAZARD_MAX_MS = 10_000;
 /** Keys of `ModeHudData` the HUD understands. Everything else is "extra" (debug panel only). */
-export const HUD_KEYS: ReadonlySet<string> = new Set(["visuals", "scores", "scoreLabel", "scoreTarget", "status", "highlightId", "highlightLabel"]);
+export const HUD_KEYS: ReadonlySet<string> = new Set([
+  "visuals", "scores", "scoreLabel", "scoreTarget", "status", "highlightId", "highlightLabel",
+  "teamScores", "inventory", "fuseMs",
+]);
+/** The fuse turns urgent (red, shaking, one decimal) below this. */
+export const FUSE_URGENT_MS = 3_000;
+/** Local fuse countdown refresh between server updates. */
+export const FUSE_INTERVAL_MS = 100;
+/** Desktop hint under the inventory counter (touch players get the Build button instead). */
+export const PLACE_HINT = "F / Q to place";
+/** Highlight line when you hold the fuse and the mode has no `highlightYou` wording. */
+export const FUSE_YOU_TEXT = "YOU HAVE THE POTATO — THROW IT!";
+/** Fallback team colours when `visuals.teams.colors` is short. */
+const TEAM_FALLBACK = [0xff5a5f, 0x4cc9f0, 0x7bd94b, 0xffd23f];
+
+export interface ParsedTeam {
+  index: number;
+  name: string;
+  /** CSS colour, "#rrggbb". */
+  color: string;
+  score?: number;
+}
 
 export interface ParsedModeHud {
   status?: string;
@@ -38,11 +67,49 @@ export interface ParsedModeHud {
   highlightId?: string;
   /** Words after the name, e.g. "is King" (ModeHudData.highlightLabel; overrides MODE_INFO). */
   highlightLabel?: string;
+  /** Teams from `visuals.teams` (names + colours) with `teamScores` folded in. */
+  teams?: { list: ParsedTeam[]; byPlayer: Record<string, number> };
+  /** Placeable blocks per player. */
+  inventory?: Record<string, number>;
+  fuseMs?: number;
   extras: Record<string, unknown>;
 }
 
 const str = (v: unknown, max: number): string | undefined =>
   typeof v === "string" && v.trim() ? v.trim().slice(0, max) : undefined;
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+function parseTeams(visuals: unknown, scores: unknown): ParsedModeHud["teams"] {
+  if (!isRecord(visuals) || !isRecord(visuals.teams)) return undefined;
+  const t = visuals.teams;
+  if (!Array.isArray(t.names) || t.names.length === 0) return undefined;
+  const colors: unknown[] = Array.isArray(t.colors) ? t.colors : [];
+  const sc: unknown[] = Array.isArray(scores) ? scores : [];
+  const list: ParsedTeam[] = (t.names as unknown[]).slice(0, 8).map((n, i) => {
+    const c = colors[i];
+    const score = sc[i];
+    return {
+      index: i,
+      name: str(n, 16) ?? `Team ${i + 1}`,
+      color: hexColor(isNum(c) ? c : TEAM_FALLBACK[i % TEAM_FALLBACK.length]!),
+      score: isNum(score) ? score : undefined,
+    };
+  });
+  const byPlayer: Record<string, number> = {};
+  if (isRecord(t.byPlayer)) {
+    for (const [id, v] of Object.entries(t.byPlayer)) if (isNum(v) && v >= 0 && v < list.length) byPlayer[id] = Math.floor(v);
+  }
+  return { list, byPlayer };
+}
+
+function parseInventory(v: unknown): Record<string, number> | undefined {
+  if (!isRecord(v)) return undefined;
+  const out: Record<string, number> = {};
+  for (const [id, n] of Object.entries(v)) if (isNum(n)) out[id] = Math.max(0, Math.floor(n));
+  return out;
+}
 
 /** Validates the loosely typed modeHud payload (it is `Record<string, unknown>` on the wire). */
 export function parseModeHud(data: Record<string, unknown>): ParsedModeHud {
@@ -66,6 +133,9 @@ export function parseModeHud(data: Record<string, unknown>): ParsedModeHud {
     scoreTarget: typeof target === "number" && Number.isFinite(target) && target > 0 ? target : undefined,
     highlightId: str(data.highlightId, 64),
     highlightLabel: str(data.highlightLabel, 32),
+    teams: parseTeams(data.visuals, data.teamScores),
+    inventory: parseInventory(data.inventory),
+    fuseMs: isNum(data.fuseMs) ? Math.max(0, data.fuseMs) : undefined,
     extras,
   };
 }
@@ -115,11 +185,24 @@ export class HudScreen implements Screen {
   private feedEl!: HTMLElement;
   private boardEl!: HTMLElement;
   private debugEl!: HTMLElement;
+  private teamsEl!: HTMLElement;
+  private fuseEl!: HTMLElement;
+  private fuseValueEl!: HTMLElement;
+  private invEl!: HTMLElement;
+  private invCountEl!: HTMLElement;
+  private invHintEl!: HTMLElement;
+  private fuseTimer?: ReturnType<typeof setInterval>;
+  /** Fuse as last sent, and when it arrived (local countdown in between). */
+  private fuse?: { ms: number; at: number };
+  private lastInv: number | undefined;
+  /** Teams as last parsed, kept for killfeed colours. */
+  private teams?: ParsedModeHud["teams"];
   private timer?: ReturnType<typeof setInterval>;
   private feed: Array<{ el: HTMLElement; at: number }> = [];
   /** Active hazard warnings: id → time they stop showing. */
   private hazards = new Map<number, number>();
   private lastKb = -1;
+  private highlightMine = false;
   private debug = false;
 
   constructor(private readonly ctx: UIContext) {}
@@ -133,14 +216,31 @@ export class HudScreen implements Screen {
     this.hazardEl = h("div", { class: "cb-hud-hazard", attrs: { "data-cb": "hazard", hidden: "", role: "status" } });
     this.countdownEl = h("div", { class: "cb-hud-countdown", attrs: { "data-cb": "countdown" } });
     this.kbEl = h("div", { class: "cb-hud-kb-value", attrs: { "data-cb": "knockback" } });
-    this.kbWrapEl = h("div", { class: "cb-hud-kb" }, [h("div", { class: "cb-hud-kb-label", text: "KNOCKBACK" }), this.kbEl]);
+    this.invCountEl = h("span", { class: "cb-hud-inv-count", attrs: { "data-cb": "inventory-count" } });
+    this.invHintEl = h("div", { class: "cb-hud-inv-hint", text: PLACE_HINT, attrs: { "data-cb": "inventory-hint" } });
+    this.invEl = h("div", { class: "cb-hud-inv", attrs: { "data-cb": "inventory", hidden: "" } }, [
+      h("div", { class: "cb-hud-inv-row" }, [
+        h("span", { class: "cb-block-icon", attrs: { "aria-hidden": "true" } }),
+        h("span", { class: "cb-hud-inv-x", text: "x", attrs: { "aria-hidden": "true" } }),
+        this.invCountEl,
+      ]),
+      this.invHintEl,
+    ]);
+    this.kbWrapEl = h("div", { class: "cb-hud-kb" }, [
+      h("div", { class: "cb-hud-kb-label", text: "KNOCKBACK" }), this.kbEl, this.invEl,
+    ]);
+    this.teamsEl = h("div", { class: "cb-teamboard", attrs: { "data-cb": "teamboard", hidden: "" } });
+    this.fuseValueEl = h("span", { class: "cb-fuse-value", attrs: { "data-cb": "fuse-value" } });
+    this.fuseEl = h("div", { class: "cb-fuse", attrs: { "data-cb": "fuse", hidden: "", role: "timer" } }, [
+      h("span", { class: "cb-fuse-label", text: "FUSE" }), this.fuseValueEl,
+    ]);
     this.feedEl = h("div", { class: "cb-killfeed", attrs: { "data-cb": "killfeed" } });
     this.boardEl = h("div", { class: "cb-scoreboard", attrs: { "data-cb": "scoreboard", hidden: "" } });
     this.debugEl = h("div", { class: "cb-modehud", attrs: { "data-cb": "modehud-debug", hidden: "" } });
     this.bandEl = h("div", { class: "cb-hud-band", attrs: { "data-cb": "band" } }, [
       this.kbWrapEl,
       h("div", { class: "cb-hud-top", attrs: { "data-zone": "top-centre" } }, [
-        this.modeEl, this.timerEl, this.statusEl, this.highlightEl, this.hazardEl,
+        this.teamsEl, this.modeEl, this.timerEl, this.statusEl, this.highlightEl, this.fuseEl, this.hazardEl,
       ]),
       this.feedEl,
       this.boardEl,
@@ -151,6 +251,9 @@ export class HudScreen implements Screen {
     this.feed = [];
     this.hazards.clear();
     this.lastKb = -1;
+    this.lastInv = undefined;
+    this.fuse = undefined;
+    this.teams = undefined;
     this.layoutChanged();
     this.renderRound();
     this.renderKnockback();
@@ -189,6 +292,8 @@ export class HudScreen implements Screen {
   unmount(): void {
     if (this.timer !== undefined) clearInterval(this.timer);
     this.timer = undefined;
+    this.stopFuseTimer();
+    this.fuse = undefined;
     this.el?.remove();
     this.el = undefined;
     this.feed = [];
@@ -204,6 +309,7 @@ export class HudScreen implements Screen {
     this.boardEl.setAttribute("data-zone", "top-left");
     this.feedEl.setAttribute("data-zone", "top-right");
     this.debugEl.setAttribute("data-zone", touch ? "top-left" : "left");
+    this.invHintEl.hidden = touch; // touch players get the Build button instead
   }
 
   private onEvent(ev: GameEvent): void {
@@ -247,35 +353,134 @@ export class HudScreen implements Screen {
     const hud = parseModeHud(this.ctx.state.modeHud);
     setText(this.statusEl, hud.status ?? "");
     this.statusEl.hidden = hud.status === undefined;
-    this.renderHighlight(hud.highlightId, hud.highlightLabel);
+    this.renderHighlight(hud.highlightId, hud.highlightLabel, hud.fuseMs !== undefined);
+    this.teams = hud.teams;
+    this.renderTeams(hud);
     this.renderScoreboard(hud);
+    this.renderInventory(hud.inventory);
+    this.setFuse(hud.fuseMs);
     const showDebug = this.debug && Object.keys(hud.extras).length > 0;
     setChildren(this.debugEl, showDebug ? [hudList(this.ctx, hud.extras)] : []);
     this.debugEl.hidden = !showDebug;
   }
 
-  private renderHighlight(id: string | undefined, label?: string): void {
+  private renderHighlight(id: string | undefined, label: string | undefined, fuse: boolean): void {
+    const mine = id !== undefined && id === this.ctx.state.playerId;
+    const modeId = this.ctx.state.round?.modeId;
+    const info = modeId !== undefined ? MODE_INFO[modeId] : undefined;
+    // Loud "it's you" line: the mode has wording for it, or a fuse is ticking in your hands.
+    const loudText = mine ? (info?.highlightYou ?? (fuse ? FUSE_YOU_TEXT : undefined)) : undefined;
+    this.highlightMine = mine;
     this.highlightEl.hidden = id === undefined;
-    this.highlightEl.classList.toggle("cb-me", id !== undefined && id === this.ctx.state.playerId);
+    this.highlightEl.classList.toggle("cb-me", mine);
+    this.highlightEl.classList.toggle("cb-loud", loudText !== undefined);
     if (id === undefined) {
       setChildren(this.highlightEl, []);
       this.highlightEl.removeAttribute("data-player");
       return;
     }
-    const modeId = this.ctx.state.round?.modeId;
-    const verb = label ?? (modeId !== undefined ? MODE_INFO[modeId]?.highlight : undefined);
+    const verb = label ?? info?.highlight;
     this.highlightEl.setAttribute("data-player", id);
+    const text = loudText ?? (verb ? `${this.ctx.name(id)} ${verb}` : this.ctx.name(id));
     setChildren(this.highlightEl, [
-      h("span", { class: "cb-crown", text: CROWN, attrs: { "aria-hidden": "true" } }),
+      h("span", { class: "cb-crown", text: info?.glyph ?? CROWN, attrs: { "aria-hidden": "true" } }),
       " ",
-      h("span", { class: "cb-hud-highlight-text", text: verb ? `${this.ctx.name(id)} ${verb}` : this.ctx.name(id) }),
+      h("span", { class: "cb-hud-highlight-text", text }),
     ]);
+  }
+
+  private renderTeams(hud: ParsedModeHud): void {
+    const teams = hud.teams;
+    this.teamsEl.hidden = teams === undefined;
+    if (!teams) {
+      setChildren(this.teamsEl, []);
+      return;
+    }
+    const me = this.ctx.state.playerId;
+    const myTeam = me !== undefined ? teams.byPlayer[me] : undefined;
+    const cards = teams.list.map((t) => {
+      const card = h("div", {
+        class: `cb-team${t.index === myTeam ? " cb-me" : ""}`,
+        attrs: { "data-team": String(t.index), "data-color": t.color },
+      }, [
+        h("span", { class: "cb-team-name", text: t.name, attrs: { "data-cb": "team-name" } }),
+        h("span", { class: "cb-team-score", text: formatScore(t.score ?? 0), attrs: { "data-cb": "team-score" } }),
+      ]);
+      card.style.setProperty("--cb-team", t.color);
+      return card;
+    });
+    const parts: Node[] = [h("div", { class: "cb-team-row" }, cards)];
+    if (hud.scoreTarget !== undefined) {
+      parts.push(h("div", { class: "cb-team-target", text: `first to ${formatScore(hud.scoreTarget)}`, attrs: { "data-cb": "team-target" } }));
+    }
+    const mine = myTeam !== undefined ? teams.list[myTeam] : undefined;
+    if (mine) {
+      const badge = h("div", { class: "cb-team-badge", attrs: { "data-cb": "my-team", "data-team": String(mine.index) } }, [
+        "YOU: ", h("span", { class: "cb-team-badge-name", text: mine.name }),
+      ]);
+      badge.style.setProperty("--cb-team", mine.color);
+      parts.push(badge);
+    }
+    setChildren(this.teamsEl, parts);
+  }
+
+  private renderInventory(inv: Record<string, number> | undefined): void {
+    const me = this.ctx.state.playerId;
+    if (!inv || me === undefined) {
+      this.invEl.hidden = true;
+      this.lastInv = undefined;
+      return;
+    }
+    const n = inv[me] ?? 0;
+    this.invEl.hidden = false;
+    setText(this.invCountEl, String(n));
+    this.invEl.classList.toggle("cb-empty", n === 0);
+    this.invEl.setAttribute("data-count", String(n));
+    if (this.lastInv !== undefined && n !== this.lastInv) {
+      // Restart the pulse animation on every change (reflow between remove and add).
+      this.invEl.classList.remove("cb-pulse");
+      void this.invEl.offsetWidth;
+      this.invEl.classList.add("cb-pulse");
+      this.invEl.setAttribute("data-pulse", String(Number(this.invEl.getAttribute("data-pulse") ?? "0") + 1));
+    }
+    this.lastInv = n;
+  }
+
+  private setFuse(ms: number | undefined): void {
+    if (ms === undefined) {
+      this.fuse = undefined;
+      this.stopFuseTimer();
+      this.fuseEl.hidden = true;
+      return;
+    }
+    this.fuse = { ms, at: this.ctx.env.now() };
+    this.renderFuse();
+    if (this.fuseTimer === undefined && ms > 0) this.fuseTimer = setInterval(() => this.renderFuse(), FUSE_INTERVAL_MS);
+  }
+
+  private stopFuseTimer(): void {
+    if (this.fuseTimer !== undefined) clearInterval(this.fuseTimer);
+    this.fuseTimer = undefined;
+  }
+
+  private renderFuse(): void {
+    if (!this.fuse) return;
+    const left = Math.max(0, this.fuse.ms - (this.ctx.env.now() - this.fuse.at));
+    const urgent = left < FUSE_URGENT_MS;
+    this.fuseEl.hidden = false;
+    setText(this.fuseValueEl, formatFuse(left));
+    this.fuseEl.classList.toggle("cb-urgent", urgent);
+    this.fuseEl.classList.toggle("cb-me", this.highlightMine);
+    this.fuseEl.setAttribute("data-urgent", urgent ? "true" : "false");
+    if (left <= 0) this.stopFuseTimer();
   }
 
   private renderScoreboard(hud: ParsedModeHud): void {
     const { scores, scoreTarget, highlightId } = hud;
-    this.boardEl.hidden = scores.length === 0;
-    if (scores.length === 0) {
+    // The team scoreboard replaces the per-player one.
+    const show = scores.length > 0 && hud.teams === undefined;
+    this.boardEl.hidden = !show;
+    if (!show) {
       setChildren(this.boardEl, []);
       return;
     }
@@ -322,7 +527,19 @@ export class HudScreen implements Screen {
   private addKill(ev: Knockout): void {
     const me = this.ctx.state.playerId;
     const involved = me !== undefined && (ev.victimId === me || ev.byId === me);
-    const el = h("div", { class: `cb-kill${involved ? " cb-me" : ""}`, text: knockoutText(ev, this.ctx.name) });
+    const teams = this.teams;
+    const parts = knockoutParts(ev, this.ctx.name).map((p) => {
+      if (p.id === undefined) return p.text;
+      const team = teams?.byPlayer[p.id];
+      const info = team !== undefined ? teams?.list[team] : undefined;
+      const span = h("span", { class: "cb-kill-name", text: p.text, attrs: { "data-player": p.id } });
+      if (info) {
+        span.style.color = info.color;
+        span.setAttribute("data-team", String(info.index));
+      }
+      return span;
+    });
+    const el = h("div", { class: `cb-kill${involved ? " cb-me" : ""}` }, parts);
     this.feedEl.prepend(el);
     this.feed.unshift({ el, at: this.ctx.env.now() });
     while (this.feed.length > KILLFEED_MAX) this.feed.pop()!.el.remove();

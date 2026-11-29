@@ -187,6 +187,94 @@ describe("buttons", () => {
   });
 });
 
+describe("Build button (I-4)", () => {
+  const zoneOf = (el: Element) => el.parentElement!;
+
+  it("lives in the button zone and is hidden by default", () => {
+    make();
+    const b = btn("place");
+    expect(b).toBeTruthy();
+    expect(b.textContent).toContain("BUILD");
+    expect(zoneOf(b).classList.contains("cbt-btn-zone")).toBe(true);
+    expect(zoneOf(b)).toBe(zoneOf(btn("jump")));
+    expect(b.hidden).toBe(true);
+    expect(tc.buildVisible).toBe(false);
+    expect(tc.root.querySelector("style")!.textContent).toContain(".cbt-place");
+  });
+
+  it("keeps the TOUCH_ZONES layout intact", () => {
+    make();
+    tc.setBuildVisible(true);
+    expect(TOUCH_ZONES.buttons).toEqual({ x: 0.6, y: 0.55, w: 0.4, h: 0.45 });
+    const zone = zoneOf(btn("place")) as HTMLElement;
+    const pct = (v: string) => parseFloat(v);
+    expect(pct(zone.style.left)).toBeCloseTo(60, 9);
+    expect(pct(zone.style.top)).toBeCloseTo(55, 9);
+    expect(pct(zone.style.width)).toBeCloseTo(40, 9);
+    expect(pct(zone.style.height)).toBeCloseTo(45, 9);
+    expect(tc.root.querySelectorAll(".cbt-zone")).toHaveLength(2);
+  });
+
+  it("a hidden Build button ignores touches", () => {
+    make();
+    fire("touchstart", 3, btn("place"));
+    fire("touchend", 3, btn("place"));
+    expect(sample().place).toBe(false);
+  });
+
+  it("setBuildVisible shows it; a press holds and a tap latches place, every frame carries the field", () => {
+    make();
+    expect(sample()).toHaveProperty("place", false);
+    tc.setBuildVisible(true);
+    expect(btn("place").hidden).toBe(false);
+    expect(tc.buildVisible).toBe(true);
+    fire("touchstart", 4, btn("place"));
+    expect(btn("place").classList.contains("is-down")).toBe(true);
+    const f = sample();
+    expect(f.place).toBe(true);
+    expect(f).toMatchObject({ jump: false, punch: false, grab: false, dive: false });
+    expect(sample().place).toBe(true); // held
+    fire("touchend", 4, btn("place"));
+    expect(sample().place).toBe(false);
+    fire("touchstart", 5, btn("place"));
+    fire("touchend", 5, btn("place"));
+    expect(sample().place).toBe(true); // tap latched for one frame
+    expect(sample().place).toBe(false);
+  });
+
+  it("hiding while pressed releases it and drops the latch", () => {
+    make();
+    tc.setBuildVisible(true);
+    fire("touchstart", 6, btn("place"));
+    tc.setBuildVisible(false);
+    expect(btn("place").classList.contains("is-down")).toBe(false);
+    expect(sample().place).toBe(false);
+    fire("touchend", 6, btn("place"));
+    expect(sample().place).toBe(false);
+  });
+
+  it("setInventory shows the button with a count badge while > 0", () => {
+    make();
+    const badge = () => tc.root.querySelector("[data-cb=build-count]")!.textContent;
+    tc.setInventory(12);
+    expect(tc.buildVisible).toBe(true);
+    expect(badge()).toBe("12");
+    // Touching the badge still counts as the button.
+    fire("touchstart", 7, tc.root.querySelector("[data-cb=build-count]")!);
+    expect(sample().place).toBe(true);
+    fire("touchend", 7, btn("place"));
+    tc.setInventory(0);
+    expect(tc.buildVisible).toBe(false);
+    expect(badge()).toBe("");
+    tc.setInventory(undefined);
+    expect(tc.buildVisible).toBe(false);
+    tc.setInventory(Number.NaN);
+    expect(tc.buildVisible).toBe(false);
+    tc.setInventory(2.7);
+    expect(badge()).toBe("2");
+  });
+});
+
 describe("look", () => {
   it("one-finger drag on the canvas rotates yaw and pitch", () => {
     make({ lookSensitivity: 0.01 });

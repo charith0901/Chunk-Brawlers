@@ -7,6 +7,8 @@
  *   when pointer lock is lost.
  * - Mouse look works only while the target holds pointer lock. A click on the target
  *   requests the lock, and that click is not counted as a punch.
+ * - `place` (F / Q / middle mouse, task I-4) uses the same latch. Every frame carries
+ *   `place: true|false`; the server ignores it unless the mode gave the player an inventory.
  * - The controller never sends anything. client-app sends `{ t: "input", ...frame }`.
  */
 import type { InputFrame } from "@cb/shared";
@@ -43,7 +45,7 @@ export interface InputController extends InputSource {
   clear(): void;
 }
 
-const BUTTONS = ["jump", "punch", "grab", "dive"] as const satisfies readonly Action[];
+const BUTTONS = ["jump", "punch", "grab", "dive", "place"] as const satisfies readonly Action[];
 
 /** Don't steal keys typed into the name field, chat and so on. */
 function isTextEntry(t: EventTarget | null): boolean {
@@ -135,6 +137,10 @@ export function createInput(target: HTMLElement, opts: InputOptions = {}): Input
     lookPitch = clampPitch(lookPitch + (invertY ? dy : -dy) * sensitivity);
   };
   const onContextMenu = (e: Event): void => e.preventDefault();
+  /** Middle click would start autoscroll (Windows) or paste (Linux); it is "place" here. */
+  const onAuxClick = (e: MouseEvent): void => {
+    if (e.button === 1) e.preventDefault();
+  };
   const onBlur = (): void => clear();
   const onVisibility = (): void => {
     if (doc.visibilityState === "hidden") clear();
@@ -153,6 +159,7 @@ export function createInput(target: HTMLElement, opts: InputOptions = {}): Input
   target.addEventListener("mousedown", onMouseDown);
   target.addEventListener("click", onClick);
   target.addEventListener("contextmenu", onContextMenu);
+  target.addEventListener("auxclick", onAuxClick);
 
   function active(action: Action): boolean {
     for (const code of bindings[action]) if (down.has(code) || latched.has(code)) return true;
@@ -176,6 +183,7 @@ export function createInput(target: HTMLElement, opts: InputOptions = {}): Input
       punch: false,
       grab: false,
       dive: false,
+      place: false,
     };
     for (const b of BUTTONS) frame[b] = active(b);
     latched.clear();
@@ -203,6 +211,7 @@ export function createInput(target: HTMLElement, opts: InputOptions = {}): Input
       target.removeEventListener("mousedown", onMouseDown);
       target.removeEventListener("click", onClick);
       target.removeEventListener("contextmenu", onContextMenu);
+      target.removeEventListener("auxclick", onAuxClick);
       if (isLocked()) doc.exitPointerLock?.();
       clear();
     },

@@ -73,14 +73,37 @@ export function knockbackColor(pct: number): string {
  * ("king-of-the-hill" → "King Of The Hill"). `highlight` words the `ModeHudData.highlightId` line,
  * e.g. "Toast is King"; without it the line is just the crown and the name.
  */
-export const MODE_INFO: Record<string, { name: string; description: string; highlight?: string }> = {
+export interface ModeInfo {
+  name: string;
+  description: string;
+  /** Words after the highlighted player's name ("is King"). */
+  highlight?: string;
+  /** Replaces the whole highlight line when the highlighted player is you (U-6, Hot Potato). */
+  highlightYou?: string;
+  /** Glyph before the highlight line. Default CROWN. */
+  glyph?: string;
+}
+
+export const MODE_INFO: Record<string, ModeInfo> = {
   "last-block-standing": { name: "Last Block Standing", description: "The island crumbles. Be the last one on it." },
   "king-of-the-hill": {
     name: "King of the Hill", description: "Hold the hill to score. Shove everyone else off.", highlight: "is King",
   },
   "meteor-shower": { name: "Meteor Shower", description: "Watch the sky. Dodge the shadows before they land." },
   "dig-down": { name: "Dig Down", description: "Punch through the layers. First to the bottom wins." },
-  "hot-potato": { name: "Hot Potato", description: "Don't be holding the TNT when it blows.", highlight: "has the TNT" },
+  "hot-potato": {
+    name: "Hot Potato TNT", description: "Someone is holding a lit TNT. Throw it at someone else before it blows!",
+    highlight: "has the potato!", highlightYou: "YOU HAVE THE POTATO — THROW IT!", glyph: "✸",
+  },
+  "bridge-rush": {
+    name: "Bridge Rush",
+    description: "Teams race over a long bridge to steal the flag. Smash the bridge behind you, but you still have to get home.",
+    highlight: "has the flag!", glyph: "⚑",
+  },
+  "builder-panic": {
+    name: "Builder Panic", description: "Lava is rising! Stack your blocks to stay above it and knock down everyone else's towers.",
+    highlight: "is on top",
+  },
   "tnt-rain": { name: "TNT Rain", description: "It's raining TNT. Keep moving." },
 };
 
@@ -125,12 +148,41 @@ export function skinColor(skin: string): string {
 export const CROWN = "♛";
 export const HAZARD_GLYPH = "☄";
 
+/** 0xRRGGBB → "#rrggbb" (team colours arrive as numbers, like three.js colours). */
+export function hexColor(n: number): string {
+  const v = Number.isFinite(n) ? Math.max(0, Math.min(0xffffff, Math.floor(n))) : 0;
+  return `#${v.toString(16).padStart(6, "0")}`;
+}
+
+/** Fuse countdown text: whole seconds (rounded up) from 3 s up, one decimal (rounded down) below 3 s. */
+export function formatFuse(ms: number): string {
+  const v = Math.max(0, Number.isFinite(ms) ? ms : 0);
+  if (v >= 3000) return String(Math.ceil(v / 1000));
+  return (Math.floor(v / 100) / 10).toFixed(1);
+}
+
 /** Mode score for the mini scoreboard: integers as-is, otherwise one decimal. */
 export function formatScore(n: number): string {
   return Number.isInteger(n) ? String(n) : n.toFixed(1);
 }
 
 type Knockout =Extract<GameEvent, { kind: "knockout" }>;
+
+const MARK = "\u0000";
+
+/**
+ * Killfeed line split into plain text and player parts (`id` set), so the UI can colour names
+ * (team colours). Joining every `text` gives exactly knockoutText().
+ */
+export function knockoutParts(ev: Knockout, name: (id: string) => string): Array<{ text: string; id?: string }> {
+  const raw = knockoutText(ev, (id) => `${MARK}${id}${MARK}`);
+  const out: Array<{ text: string; id?: string }> = [];
+  raw.split(MARK).forEach((seg, i) => {
+    if (i % 2 === 1) out.push({ text: name(seg), id: seg });
+    else if (seg) out.push({ text: seg });
+  });
+  return out;
+}
 
 /** Killfeed line for a knockout. `name` resolves ids to display names. */
 export function knockoutText(ev: Knockout, name: (id: string) => string): string {

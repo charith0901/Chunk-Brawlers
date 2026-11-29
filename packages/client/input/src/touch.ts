@@ -7,6 +7,8 @@
  * - Buttons in `TOUCH_ZONES.buttons`: Jump (large), Punch, Grab, Dive. Ground pound is Punch
  *   while airborne (gameplay decides), so it has no button. Taps are latched until sampled,
  *   exactly like the keyboard path.
+ * - Build button (task I-4), also in the button zone: sends `place`. Hidden by default; client-app
+ *   shows it with `setBuildVisible(true)` or `setInventory(count)` while the player has blocks.
  * - Look: a one-finger drag that starts on the game target (outside stick zone and buttons)
  *   rotates yaw/pitch. Optional auto-follow eases yaw toward the movement direction after
  *   `followDelayMs` without manual look.
@@ -39,8 +41,11 @@ export const TOUCH_ZONES: Readonly<{ joystick: ZoneRect; buttons: ZoneRect }> = 
   buttons: Object.freeze({ x: 0.6, y: 0.55, w: 0.4, h: 0.45 }),
 });
 
-export type TouchButton = "jump" | "punch" | "grab" | "dive";
-const BUTTONS: readonly TouchButton[] = ["jump", "punch", "grab", "dive"];
+export type TouchButton = "jump" | "punch" | "grab" | "dive" | "place";
+const BUTTONS: readonly TouchButton[] = ["jump", "punch", "grab", "dive", "place"];
+const LABELS: Readonly<Record<TouchButton, string>> = {
+  jump: "JUMP", punch: "PUNCH", grab: "GRAB", dive: "DIVE", place: "BUILD",
+};
 
 export interface TouchControlsOptions {
   /** First seq to emit. Default 1. */
@@ -119,6 +124,10 @@ const CSS = `
 [data-cb="touch"] .cbt-jump{width:96px;height:96px;font-size:18px;background:rgba(61,201,92,.78);right:calc(22px + env(safe-area-inset-right,0px));bottom:calc(26px + env(safe-area-inset-bottom,0px))}
 [data-cb="touch"] .cbt-punch{width:64px;height:64px;font-size:12px;background:rgba(255,92,72,.78);right:calc(130px + env(safe-area-inset-right,0px));bottom:calc(30px + env(safe-area-inset-bottom,0px))}
 [data-cb="touch"] .cbt-grab{width:64px;height:64px;font-size:12px;background:rgba(66,153,255,.78);right:calc(112px + env(safe-area-inset-right,0px));bottom:calc(110px + env(safe-area-inset-bottom,0px))}
+[data-cb="touch"] .cbt-place{width:64px;height:64px;font-size:12px;background:rgba(255,170,40,.85);right:calc(204px + env(safe-area-inset-right,0px));bottom:calc(40px + env(safe-area-inset-bottom,0px))}
+[data-cb="touch"] .cbt-place[hidden]{display:none}
+[data-cb="touch"] .cbt-count{position:absolute;top:-8px;right:-8px;min-width:24px;height:24px;padding:0 5px;border-radius:12px;background:#fff;color:#2b2140;border:3px solid #2b2140;font-size:12px;line-height:18px;text-align:center;text-shadow:none}
+[data-cb="touch"] .cbt-count:empty{display:none}
 [data-cb="touch"] .cbt-dive{width:64px;height:64px;font-size:12px;background:rgba(176,102,255,.78);right:calc(36px + env(safe-area-inset-right,0px));bottom:calc(136px + env(safe-area-inset-bottom,0px))}
 `;
 
@@ -161,6 +170,7 @@ export class TouchControls implements InputSource {
   private readonly knob: HTMLElement;
   private readonly hint: HTMLElement;
   private readonly buttonEls = new Map<TouchButton, HTMLElement>();
+  private readonly buildCount: HTMLElement;
   private disposed = false;
 
   /**
@@ -211,10 +221,16 @@ export class TouchControls implements InputSource {
       const el = d.createElement("div");
       el.className = `cbt-btn cbt-${b}`;
       el.dataset.cbBtn = b;
-      el.textContent = b.toUpperCase();
+      el.textContent = LABELS[b];
       btnZone.appendChild(el);
       this.buttonEls.set(b, el);
     }
+    const build = this.buttonEls.get("place")!;
+    build.hidden = true;
+    this.buildCount = d.createElement("span");
+    this.buildCount.className = "cbt-count";
+    this.buildCount.dataset.cb = "build-count";
+    build.appendChild(this.buildCount);
 
     this.base = d.createElement("div");
     this.base.className = "cbt-base";
@@ -274,6 +290,7 @@ export class TouchControls implements InputSource {
       punch: false,
       grab: false,
       dive: false,
+      place: false,
     };
     for (const b of BUTTONS) frame[b] = this.isActive(b);
     this.latched.clear();
@@ -294,6 +311,34 @@ export class TouchControls implements InputSource {
   setVisible(visible: boolean): void {
     this.root.hidden = !visible;
     if (!visible) this.clear();
+  }
+
+  /** True while the Build button is shown. */
+  get buildVisible(): boolean {
+    return !this.buttonEls.get("place")!.hidden;
+  }
+
+  /**
+   * Show or hide the Build (place) button. Hiding it also releases a finger on it and drops a
+   * latched tap, so no `place` leaks out after the inventory runs dry.
+   */
+  setBuildVisible(visible: boolean): void {
+    const el = this.buttonEls.get("place")!;
+    el.hidden = !visible;
+    if (visible) return;
+    for (const [id, b] of [...this.held]) if (b === "place") this.held.delete(id);
+    this.latched.delete("place");
+    el.classList.remove("is-down");
+  }
+
+  /**
+   * Convenience for `modeHud.inventory[myId]`: shows the Build button with a count badge while
+   * `count > 0`, hides it otherwise (0, undefined, not a number).
+   */
+  setInventory(count: number | undefined): void {
+    const n = typeof count === "number" && Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
+    this.buildCount.textContent = n > 0 ? String(n) : "";
+    this.setBuildVisible(n > 0);
   }
 
   /** Drop every tracked finger, held and latched button. */
@@ -371,7 +416,7 @@ export class TouchControls implements InputSource {
       const el = (t.target ?? e.target) as Node | null;
       const elem = el && (el as Element).closest ? (el as Element) : null;
       const btnEl = elem?.closest<HTMLElement>("[data-cb-btn]");
-      if (btnEl && this.root.contains(btnEl)) {
+      if (btnEl && this.root.contains(btnEl) && !btnEl.hidden) {
         const b = btnEl.dataset.cbBtn as TouchButton;
         this.held.set(t.identifier, b);
         this.latched.add(b);

@@ -57,6 +57,7 @@ describe("bindings", () => {
       punch: ["Mouse0", "KeyJ"],
       grab: ["Mouse2", "KeyE", "KeyK"],
       dive: ["ShiftLeft", "ShiftRight", "KeyL"],
+      place: ["KeyF", "KeyQ", "Mouse1"],
     });
     expect(input.bindings.jump).not.toBe(DEFAULT_BINDINGS.jump); // a copy, safe to mutate
   });
@@ -64,12 +65,13 @@ describe("bindings", () => {
   it.each([
     ["Space", "jump"], ["KeyJ", "punch"], ["KeyE", "grab"], ["KeyK", "grab"],
     ["ShiftLeft", "dive"], ["ShiftRight", "dive"], ["KeyL", "dive"],
+    ["KeyF", "place"], ["KeyQ", "place"],
   ] as const)("%s holds %s", (code, action) => {
     make();
     down(code);
     const f = sample();
     expect(f[action]).toBe(true);
-    for (const other of ["jump", "punch", "grab", "dive"] as const) if (other !== action) expect(f[other]).toBe(false);
+    for (const other of ["jump", "punch", "grab", "dive", "place"] as const) if (other !== action) expect(f[other]).toBe(false);
     expect(sample()[action]).toBe(true); // still held
     up(code);
     expect(sample()[action]).toBe(false);
@@ -173,6 +175,86 @@ describe("tap latch", () => {
     expect(sample().punch).toBe(true);
     up("KeyJ");
     expect(sample().punch).toBe(false);
+  });
+});
+
+describe("place (I-4)", () => {
+  it("every frame carries place: false when idle", () => {
+    make();
+    const f = sample();
+    expect(f).toHaveProperty("place", false);
+    expect(Object.keys(f)).toContain("place");
+  });
+
+  it("F and Q are latched like the other buttons: a quick tap shows for exactly one frame", () => {
+    make();
+    for (const code of ["KeyF", "KeyQ"]) {
+      down(code);
+      up(code);
+      expect(sample().place).toBe(true);
+      expect(sample().place).toBe(false);
+    }
+  });
+
+  it("F/Q prevent default and auto-repeat does not re-latch after release", () => {
+    make();
+    const ev = new KeyboardEvent("keydown", { code: "KeyF", cancelable: true });
+    window.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(true);
+    down("KeyF", { repeat: true });
+    up("KeyF");
+    expect(sample().place).toBe(true);
+    expect(sample().place).toBe(false);
+  });
+
+  it("place does not leak into the other buttons, and blur clears it", () => {
+    make();
+    down("KeyQ");
+    expect(sample()).toMatchObject({ place: true, jump: false, punch: false, grab: false, dive: false });
+    window.dispatchEvent(new Event("blur"));
+    expect(sample().place).toBe(false);
+  });
+
+  it("middle mouse places while pointer-locked, and is latched", () => {
+    make({ pointerLock: true });
+    setLocked(target);
+    mouse("mousedown", 1);
+    mouse("mouseup", 1);
+    const f = sample();
+    expect(f.place).toBe(true);
+    expect(f.punch).toBe(false);
+    expect(f.grab).toBe(false);
+    expect(sample().place).toBe(false);
+    mouse("mousedown", 1);
+    expect(sample().place).toBe(true);
+    setLocked(null); // losing the lock releases it
+    expect(sample().place).toBe(false);
+  });
+
+  it("middle mouse does nothing before pointer lock", () => {
+    make({ pointerLock: true });
+    mouse("mousedown", 1);
+    mouse("mouseup", 1);
+    expect(sample().place).toBe(false);
+  });
+
+  it("middle click's default (autoscroll / paste) is prevented", () => {
+    make({ pointerLock: true });
+    setLocked(target);
+    const md = new MouseEvent("mousedown", { button: 1, bubbles: true, cancelable: true });
+    target.dispatchEvent(md);
+    expect(md.defaultPrevented).toBe(true);
+    const aux = new MouseEvent("auxclick", { button: 1, bubbles: true, cancelable: true });
+    target.dispatchEvent(aux);
+    expect(aux.defaultPrevented).toBe(true);
+  });
+
+  it("place can be rebound like any action", () => {
+    make({ bindings: { place: ["KeyR"] } });
+    down("KeyF");
+    expect(sample().place).toBe(false);
+    down("KeyR");
+    expect(sample().place).toBe(true);
   });
 });
 

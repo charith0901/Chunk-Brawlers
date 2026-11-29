@@ -120,11 +120,12 @@ export function runDemo(root: HTMLElement, options: DemoOptions = {}): Demo {
         }, Math.max(100, stepMs / 6));
       },
     },
-    // One HUD step per Phase 4 mode HUD shape (U-4), so each can be checked in a browser.
+    // One HUD step per Phase 4 mode HUD shape (U-4, plus U-6: teams, inventory, fuse), so each can be
+    // checked in a browser.
     ...MOCK_HUD_MODES.map((modeId, k) => ({
       name: `round (HUD: ${modeId})`,
       run: () => {
-        // Same round number for all four HUD steps: they stand in for one round.
+        // Same round number for all HUD steps: they stand in for one round.
         if (k === 0) setPhase("round", { round: Math.min(lobby.round + 1, lobby.totalRounds) });
         const t = now();
         const lead = k === 0 ? 1500 : 0;
