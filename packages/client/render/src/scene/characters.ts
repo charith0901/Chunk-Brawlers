@@ -1,13 +1,16 @@
 /**
  * Procedural voxel brawlers (R-4): body, head, little arms and legs, coloured from a hash of `skin`.
  * Animated from AnimState via computePose; a translucent ghost cube for status "ghost"; name tags.
+ * R-8: team ring under the feet + team-coloured belt; held lit TNT gets a fuse, flickering spark,
+ * pulsing glow and a spark stream (emitted through `Characters.sparkSink`).
  */
 import * as THREE from "three";
 import { BLOCK_DEFS, type AnimState, type PlayerState } from "@cb/shared";
 import { skinColors } from "../palette.js";
 import { computePose, neutralPose, type Pose } from "../pose.js";
 import type { InterpolatedPlayer } from "../interp.js";
-import { makeNameTexture } from "./textures.js";
+import { holdsTnt } from "../teamfx.js";
+import { makeGlowTexture, makeNameTexture } from "./textures.js";
 
 /** Model dimensions (blocks). Total height ≈ PHYSICS.playerHeight (1.6). */
 const LEG_H = 0.5, TORSO_H = 0.55, HEAD = 0.55;
@@ -15,6 +18,9 @@ const HIP_Y = LEG_H;
 const SHOULDER_Y = LEG_H + TORSO_H - 0.08;
 /** Pivot for whole-body rotations (flips, dives): roughly the centre of mass. */
 const CENTER_Y = 0.8;
+/** Fuse sparks per second while holding lit TNT. */
+const SPARKS_PER_SEC = 40;
+const tmpW = new THREE.Vector3();
 
 /** Geometry shared by every brawler. Boxes are translated so each pivots at its joint. */
 class SharedParts {
@@ -26,12 +32,20 @@ class SharedParts {
   block = new THREE.BoxGeometry(0.7, 0.7, 0.7);
   star = new THREE.OctahedronGeometry(0.09, 0);
   ghost = new THREE.BoxGeometry(0.8, 0.8, 0.8);
+  teamRing = new THREE.RingGeometry(0.5, 0.66, 32).rotateX(-Math.PI / 2);
+  teamDisc = new THREE.CircleGeometry(0.5, 32).rotateX(-Math.PI / 2);
+  belt = new THREE.BoxGeometry(0.73, 0.1, 0.49);
+  fuse = new THREE.BoxGeometry(0.07, 0.2, 0.07).translate(0, 0.1, 0);
+  fuseMat = new THREE.MeshBasicMaterial({ color: 0x2a2018 });
+  glowTex = makeGlowTexture();
   eyeMat = new THREE.MeshBasicMaterial({ color: 0x1a1a24 });
   starMat = new THREE.MeshBasicMaterial({ color: 0xffe066 });
   ghostMat = new THREE.MeshLambertMaterial({ color: 0xf4f8ff, transparent: true, opacity: 0.55, emissive: 0x99aacc, emissiveIntensity: 0.4, depthWrite: false });
 
   dispose(): void {
-    for (const g of [this.torso, this.head, this.arm, this.leg, this.eye, this.block, this.star, this.ghost]) g.dispose();
+    for (const g of [this.torso, this.head, this.arm, this.leg, this.eye, this.block, this.star, this.ghost, this.teamRing, this.teamDisc, this.belt, this.fuse]) g.dispose();
+    this.fuseMat.dispose();
+    this.glowTex.dispose();
     this.eyeMat.dispose();
     this.starMat.dispose();
     this.ghostMat.dispose();
@@ -55,6 +69,21 @@ class Brawler {
   private tagText = "";
   private mats: THREE.MeshLambertMaterial[] = [];
   private heldMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+
+  // Team marker (R-8).
+  private team: number | null = null;
+  private ringMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.9, depthWrite: false });
+  private discMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.22, depthWrite: false });
+  private beltMat = new THREE.MeshLambertMaterial();
+  private marker = new THREE.Group();
+  private belt: THREE.Mesh;
+
+  // Held lit TNT (R-8).
+  private tnt = new THREE.Group();
+  private fuseTip = new THREE.Object3D();
+  private spark: THREE.Sprite;
+  private halo: THREE.Sprite;
+  private sparkAcc = 0;
 
   private anim: AnimState = "idle";
   private animT = 0;
@@ -125,6 +154,37 @@ class Brawler {
     this.ghost.visible = false;
     this.root.add(this.ghost);
 
+    // Team marker: ring + faint disc at the feet, belt around the torso. Hidden until a team is set.
+    const ring = new THREE.Mesh(p.teamRing, this.ringMat);
+    const disc = new THREE.Mesh(p.teamDisc, this.discMat);
+    ring.renderOrder = disc.renderOrder = 2;
+    this.marker.add(disc, ring);
+    this.marker.position.y = 0.035;
+    this.marker.visible = false;
+    this.root.add(this.marker);
+    this.belt = new THREE.Mesh(p.belt, this.beltMat);
+    this.belt.position.y = TORSO_H * 0.22;
+    this.belt.visible = false;
+    this.chest.add(this.belt);
+
+    // Lit TNT extras, parented to the held block (block is 0.7 tall, centred).
+    const fuse = new THREE.Mesh(p.fuse, p.fuseMat);
+    fuse.position.y = 0.35;
+    fuse.rotation.z = 0.25;
+    this.tnt.add(fuse);
+    this.fuseTip.position.set(-0.05, 0.56, 0);
+    this.tnt.add(this.fuseTip);
+    const glowMat = (color: number) => new THREE.SpriteMaterial({
+      map: p.glowTex, color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false,
+    });
+    this.spark = new THREE.Sprite(glowMat(0xffd46a));
+    this.spark.position.copy(this.fuseTip.position);
+    this.halo = new THREE.Sprite(glowMat(0xff5a1e));
+    this.halo.renderOrder = this.spark.renderOrder = 6;
+    this.tnt.add(this.halo, this.spark);
+    this.tnt.visible = false;
+    this.heldBlock.add(this.tnt);
+
     this.tag = new THREE.Sprite(new THREE.SpriteMaterial({ depthTest: false, depthWrite: false, transparent: true, fog: false }));
     this.tag.position.y = 2.15;
     this.tag.renderOrder = 10;
@@ -152,7 +212,21 @@ class Brawler {
     this.tag.scale.set(0.42 * aspect, 0.42, 1);
   }
 
-  update(p: InterpolatedPlayer, dtMs: number): void {
+  /** Team colour (sRGB hex) or null for no team marker. */
+  setTeam(color: number | null): void {
+    if (color === this.team) return;
+    this.team = color;
+    if (color === null) {
+      this.marker.visible = this.belt.visible = false;
+      return;
+    }
+    this.ringMat.color.setHex(color);
+    this.discMat.color.setHex(color);
+    this.beltMat.color.setHex(color);
+    this.marker.visible = this.belt.visible = true;
+  }
+
+  update(p: InterpolatedPlayer, dtMs: number, sparkSink: ((x: number, y: number, z: number) => void) | null): void {
     const s: PlayerState = p.state;
     const dt = dtMs / 1000;
     this.time += dt;
@@ -165,6 +239,7 @@ class Brawler {
     const isGhost = s.status === "ghost" || s.anim === "ghost";
     this.ghost.visible = isGhost;
     this.body.visible = !isGhost;
+    this.marker.visible = this.team !== null && !isGhost;
     if (isGhost) {
       this.ghost.position.y = 0.9 + Math.sin(this.time * 2.5) * 0.15;
       this.ghost.rotation.z = Math.sin(this.time * 1.7) * 0.12;
@@ -200,6 +275,7 @@ class Brawler {
     const holdingBlock = s.holding.kind === "block";
     this.heldBlock.visible = holdingBlock;
     if (s.holding.kind === "block") this.heldMat.color.setHex(BLOCK_DEFS[s.holding.blockType]?.color ?? 0xffffff);
+    this.updateTnt(holdsTnt(s.holding), dt, sparkSink);
 
     this.stars.visible = anim === "stunned";
     if (this.stars.visible) {
@@ -211,9 +287,39 @@ class Brawler {
     }
   }
 
+  /** Lit TNT overhead: emissive pulse, flickering fuse spark, breathing halo, spark stream. */
+  private updateTnt(on: boolean, dt: number, sink: ((x: number, y: number, z: number) => void) | null): void {
+    if (this.tnt.visible !== on) {
+      this.tnt.visible = on;
+      if (!on) this.heldMat.emissive.setHex(0);
+      this.sparkAcc = 0;
+    }
+    if (!on) return;
+    const t = this.time;
+    const pulse = 0.5 + 0.5 * Math.sin(t * 9);
+    this.heldMat.emissive.setRGB(0.55 * pulse + 0.1, 0.12 * pulse, 0.02);
+    const flick = 0.75 + 0.25 * Math.sin(t * 61) * Math.sin(t * 37 + 1);
+    this.spark.scale.setScalar(0.42 * flick);
+    this.halo.scale.setScalar(1.5 + 0.45 * pulse);
+    this.halo.material.opacity = 0.35 + 0.35 * pulse;
+    if (!sink) return;
+    this.sparkAcc += dt * SPARKS_PER_SEC;
+    if (this.sparkAcc < 1) return;
+    this.fuseTip.getWorldPosition(tmpW);
+    while (this.sparkAcc >= 1) {
+      this.sparkAcc -= 1;
+      sink(tmpW.x, tmpW.y, tmpW.z);
+    }
+  }
+
   dispose(): void {
     for (const m of this.mats) m.dispose();
     this.heldMat.dispose();
+    this.ringMat.dispose();
+    this.discMat.dispose();
+    this.beltMat.dispose();
+    this.spark.material.dispose();
+    this.halo.material.dispose();
     this.tag.material.map?.dispose();
     this.tag.material.dispose();
   }
@@ -223,6 +329,11 @@ export class Characters {
   readonly group = new THREE.Group();
   private parts = new SharedParts();
   private brawlers = new Map<string, Brawler>();
+  private seen = new Set<string>();
+  /** Team colour per player id (R-8); null = no marker. Set by the renderer from ModeVisuals.teams. */
+  teamColorOf: (id: string) => number | null = () => null;
+  /** Receives one fuse spark (world position) at a time from players holding lit TNT. */
+  sparkSink: ((x: number, y: number, z: number) => void) | null = null;
 
   constructor() {
     this.group.name = "characters";
@@ -230,7 +341,8 @@ export class Characters {
 
   /** Sync brawlers with the interpolated player list (adds/removes as players come and go). */
   update(players: readonly InterpolatedPlayer[], localId: string | null, dtMs: number): void {
-    const seen = new Set<string>();
+    const seen = this.seen;
+    seen.clear();
     for (const p of players) {
       seen.add(p.state.id);
       let b = this.brawlers.get(p.state.id);
@@ -239,7 +351,8 @@ export class Characters {
         this.brawlers.set(p.state.id, b);
         this.group.add(b.root);
       }
-      b.update(p, dtMs);
+      b.setTeam(this.teamColorOf(p.state.id));
+      b.update(p, dtMs, this.sparkSink);
     }
     for (const [id, b] of this.brawlers) {
       if (seen.has(id)) continue;
@@ -247,6 +360,12 @@ export class Characters {
       b.dispose();
       this.brawlers.delete(id);
     }
+  }
+
+  /** A brawler's root (feet position, yaw in rotation.y), as drawn this frame (interpolated / predicted). */
+  rootOf(id: string): THREE.Object3D | null {
+    const b = this.brawlers.get(id);
+    return b && b.root.visible ? b.root : null;
   }
 
   /** World position of a brawler's chest (for hit/knockout VFX). */

@@ -9,6 +9,12 @@
  * - meteors fall continuously (hazardWarning, then hazardImpact at impactAt, digging a small crater);
  * - the showcase brawler throws blocks (thrown/projectileEnd) and now and then a bot (thrown player trail).
  *
+ * Phase 4 batch 2 (R-8):
+ * - a "ctf" scenario: two teams (rings + belts), both flags with home pillars; one flag rides on a bot's back
+ *   (beam + gem above it), then swaps so the other team's flag is carried;
+ * - bot p1 always holds lit TNT (fuse sparks, glow, spark stream);
+ * - blocks keep getting placed on the island surface (placement pop).
+ *
  *   import { runRenderDemo } from "@cb/render";
  *   const demo = runRenderDemo(document.getElementById("app")!);
  *   // later: demo.dispose();
@@ -34,10 +40,12 @@ const SHOWCASE_MS = 1600;
 const THEME_MS = 16_000;
 /** Each mode-visual scenario shows for this long. */
 const SCENE_MS = 8_000;
-const SCENES = ["ring", "zone", "goal", "lava"] as const;
+const SCENES = ["ring", "zone", "goal", "lava", "ctf"] as const;
 const METEOR_EVERY_MS = 1700;
 const METEOR_LEAD_MS = 2200;
 const THROW_EVERY_MS = 650;
+const PLACE_EVERY_MS = 280;
+const TEAM_COLORS = [0xff4d4d, 0x3d8bff];
 
 interface PendingImpact { id: number; pos: Vec3; radius: number; at: number }
 interface Flight { id: number; pos: Vec3; vel: Vec3; t: number }
@@ -73,7 +81,7 @@ export function runRenderDemo(parent: HTMLElement): RenderDemo {
   const snaps = fakeSnapshots(4, [center[0], center[1], center[2]]);
   let latest: PlayerState[] = [];
   let tickAcc = 0, snapAcc = 0, sinceTheme = 0, showcaseT = 0, hudAcc = 0, sceneT = 0;
-  let meteorAcc = 0, throwAcc = 0, nextId = 1, throws = 0;
+  let meteorAcc = 0, throwAcc = 0, nextId = 1, throws = 0, placeAcc = 0;
   const impacts: PendingImpact[] = [];
   const flights: Flight[] = [];
   const arc: [number, number, number] = [0, 0, 0];
@@ -92,6 +100,12 @@ export function runRenderDemo(parent: HTMLElement): RenderDemo {
       yaw: yaw + Math.PI * 0.15, status: anim === "ghost" ? "ghost" : "alive",
       knockback: 0, holding, anim, grounded: true, skin: "showcase",
     };
+  };
+
+  /** Feet height on top of the column at (x, z) (first solid block from above), or surfaceY. */
+  const groundY = (x: number, z: number): number => {
+    for (let y = surfaceY + 8; y > surfaceY - 12; y--) if (world.isSolid(Math.floor(x), y, Math.floor(z))) return y + 1;
+    return surfaceY;
   };
 
   /** Mock ModeVisuals for the current scenario at time `t` (ms into it). */
@@ -114,6 +128,21 @@ export function runRenderDemo(parent: HTMLElement): RenderDemo {
         return { goal: { center: [center[0], surfaceY - 12, center[2]], radius: 2.5 } };
       case "lava":
         return { hazardLevel: { y: -14 + 13 * k, kind: "lava" } };
+      case "ctf": {
+        const hx0 = center[0] - 6, hz0 = center[2] - 6, hx1 = center[0] + 6, hz1 = center[2] + 6;
+        const home0: [number, number, number] = [hx0, groundY(hx0, hz0), hz0];
+        const home1: [number, number, number] = [hx1, groundY(hx1, hz1), hz1];
+        const firstHalf = k < 0.5;
+        // Red's flag is carried by blue bot p2 first; then red bot p0 steals blue's flag.
+        const red: NonNullable<ModeVisuals["flags"]>[number] = { team: 0, pos: home0, home: home0 };
+        const blue: NonNullable<ModeVisuals["flags"]>[number] = { team: 1, pos: home1, home: home1 };
+        if (firstHalf) red.carrierId = "p2";
+        else blue.carrierId = "p0";
+        return {
+          teams: { byPlayer: { p0: 0, p1: 0, showcase: 0, p2: 1, p3: 1 }, colors: TEAM_COLORS, names: ["Red", "Blue"] },
+          flags: [red, blue],
+        };
+      }
     }
   };
 
@@ -204,6 +233,19 @@ export function runRenderDemo(parent: HTMLElement): RenderDemo {
       }
     }
 
+    // Blocks placed on the surface near the centre (placement pop), as a builder mode would.
+    placeAcc += dt;
+    if (placeAcc >= PLACE_EVERY_MS) {
+      placeAcc = 0;
+      const a = rand() * Math.PI * 2, d = 2 + rand() * 7;
+      const x = Math.floor(center[0] + Math.cos(a) * d), z = Math.floor(center[2] + Math.sin(a) * d);
+      const y = groundY(x + 0.5, z + 0.5);
+      if (y < surfaceY + 3 && world.getBlock(x, y, z) === BlockType.Air) {
+        const types = [BlockType.Dirt, BlockType.Stone, BlockType.Glass];
+        world.applyDeltas([[x, y, z, types[Math.floor(rand() * types.length)]!, CrackStage.Solid]]);
+      }
+    }
+
     // Server ticks at 30 Hz: block deltas + simulated player motion.
     tickAcc += dt;
     while (tickAcc >= TICK_MS) {
@@ -218,6 +260,8 @@ export function runRenderDemo(parent: HTMLElement): RenderDemo {
         ...p,
         // fakeSnapshots' yaw doesn't follow the PlayerState convention (0 = -Z); derive facing from velocity.
         yaw: Math.atan2(-p.vel[0], -p.vel[2]),
+        // Hot potato: p1 always carries lit TNT (R-8 sparks).
+        holding: p.id === "p1" ? { kind: "block", blockType: BlockType.TNT } : p.holding,
       }));
     }
     // Snapshots go out at 20 Hz.
