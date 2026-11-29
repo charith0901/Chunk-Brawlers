@@ -15,6 +15,13 @@
  * mode gives `hazardWarning.impactAt` in ModeContext.now ms and MatchFlow converts it to server
  * epoch ms with its clock (impactAt + clock() - now) before it goes on the wire.
  *
+ * Customization (M-11): `configure({ roundsPerMatch, modePool, selection, timeScale })`, lobby only.
+ * Selection "vote" offers voteOptionCount random pool modes; "host" offers the whole pool and only
+ * MatchHost.hostId's vote counts (ends on the host's vote, else a seeded pick after
+ * HOST_PICK_TIMEOUT_MS); "random" skips voting (results/lobby → countdown with a seeded pick,
+ * no immediate repeat). A one-mode pool (set by configure) skips voting in every selection. timeScale reaches each
+ * mode through ScalableGameMode.configure before setup; countdown/results/vote timings are not scaled.
+ *
  * Batch 2 mode powers: each optional MatchHost power (blast, giveBlock, clearHolding,
  * setInventory, getInventory, setCatchable) the host has shows up on the round's ModeContext
  * (calls are dropped once the round is over). The server forwards gameplay events with
@@ -31,17 +38,23 @@ import {
   type IslandJson,
   type MatchPhase,
   type ModeContext,
+  type ModeSelection,
   type ModeSimEvent,
   type PlayerState,
   type Vec3,
 } from "@cb/shared";
 import { MODE_REGISTRY, modeInfo } from "./registry.js";
-import { isTieredMode, type FlowOutput, type MatchHost, type MatchFlowOptions } from "./types.js";
+import { isScalableMode, isTieredMode, type FlowOutput, type MatchFlowConfig, type MatchHost, type MatchFlowOptions } from "./types.js";
 
 /** Pre-round freeze on the new island. Not in shared MATCH, so it lives here. */
 export const DEFAULT_COUNTDOWN_MS = 3_000;
 /** How long final standings stay up before the lobby returns. */
 export const DEFAULT_MATCH_END_MS = 10_000;
+/** Selection "host": if the host never votes, a seeded random pool mode is picked after this. */
+export const HOST_PICK_TIMEOUT_MS = 60_000;
+/** configure({ timeScale }) is clamped to this range. */
+export const MIN_TIME_SCALE = 0.25;
+export const MAX_TIME_SCALE = 4;
 
 type GameModeFactoryLike = () => GameMode;
 
@@ -166,6 +179,12 @@ export class MatchFlow {
   private readonly lobbyIsland: IslandJson;
   private readonly cfg: {
     roundsPerMatch: number;
+    /** Allowed mode ids in registry order (configure modePool); defaults to the whole registry. */
+    pool: string[];
+    /** True once configure set modePool: only then does a one-mode pool skip voting (see nextRound). */
+    poolConfigured: boolean;
+    selection: ModeSelection;
+    timeScale: number;
     voteDurationMs: number;
     voteOptionCount: number;
     countdownMs: number;
@@ -184,6 +203,8 @@ export class MatchFlow {
   private participants: string[] = [];
   private island: IslandJson;
   private spawnCursor = 0;
+  /** Mode of the previous round (selection "random" avoids repeating it). */
+  private lastModeId: string | undefined;
 
   /** Results of the last finished round (for tests, replays and logs). */
   lastPlacements: string[] = [];
@@ -199,6 +220,10 @@ export class MatchFlow {
     this.island = opts.lobbyIsland;
     this.cfg = {
       roundsPerMatch: opts.roundsPerMatch ?? MATCH.roundsPerMatch,
+      pool: Object.keys(this.registry),
+      poolConfigured: false,
+      selection: "vote",
+      timeScale: 1,
       voteDurationMs: opts.voteDurationMs ?? MATCH.voteDurationMs,
       voteOptionCount: opts.voteOptionCount ?? MATCH.voteOptionCount,
       countdownMs: opts.countdownMs ?? DEFAULT_COUNTDOWN_MS,
@@ -233,6 +258,23 @@ export class MatchFlow {
   get context(): ModeContext | null {
     return this.ctx?.active ? this.ctx : null;
   }
+  /** Allowed mode ids (configure modePool), registry order. */
+  get modePool(): readonly string[] {
+    return this.cfg.pool;
+  }
+  get selection(): ModeSelection {
+    return this.cfg.selection;
+  }
+  get timeScale(): number {
+    return this.cfg.timeScale;
+  }
+  /** Whose vote counts under selection "host": MatchHost.hostId if present, else the first player. */
+  get hostId(): string | undefined {
+    const h = this.host.hostId;
+    if (h !== undefined && this.host.players.has(h)) return h;
+    for (const id of this.host.players.keys()) return id;
+    return undefined;
+  }
   /** Mode ids offered in the current (or last) vote. */
   get voteOptionIds(): readonly string[] {
     return this.options;
@@ -261,19 +303,45 @@ export class MatchFlow {
 
   // ───────── commands / events from the server ─────────
 
+  /**
+   * Room settings (M-11). Lobby phase only: anywhere else nothing changes and it returns false.
+   * Only the given fields change. roundsPerMatch: integer ≥ 1. modePool: unknown ids are dropped,
+   * an empty pool is ignored. selection: "vote" | "host" | "random". timeScale: finite > 0,
+   * clamped to [MIN_TIME_SCALE, MAX_TIME_SCALE]. Invalid fields are ignored.
+   */
+  configure(opts: MatchFlowConfig): boolean {
+    if (this._phase !== "lobby") return false;
+    if (typeof opts !== "object" || opts === null) return true;
+    const { roundsPerMatch, modePool, selection, timeScale } = opts;
+    if (typeof roundsPerMatch === "number" && Number.isFinite(roundsPerMatch) && roundsPerMatch >= 1)
+      this.cfg.roundsPerMatch = Math.floor(roundsPerMatch);
+    if (Array.isArray(modePool)) {
+      const pool = Object.keys(this.registry).filter((id) => modePool.includes(id));
+      if (pool.length > 0) {
+        this.cfg.pool = pool;
+        this.cfg.poolConfigured = true;
+      }
+    }
+    if (selection === "vote" || selection === "host" || selection === "random") this.cfg.selection = selection;
+    if (typeof timeScale === "number" && Number.isFinite(timeScale) && timeScale > 0)
+      this.cfg.timeScale = Math.min(MAX_TIME_SCALE, Math.max(MIN_TIME_SCALE, timeScale));
+    return true;
+  }
+
   /** Start a match from the lobby (host pressed start / everyone ready). False if not possible. */
   start(): boolean {
     if (this._phase !== "lobby" || this.host.players.size === 0) return false;
     this.points.clear();
     for (const id of this.host.players.keys()) this.points.set(id, 0);
     this._round = 0;
-    this.beginVote();
+    this.nextRound();
     return true;
   }
 
-  /** A ClientMsg vote. Re-voting replaces the old vote. False if ignored. */
+  /** A ClientMsg vote. Re-voting replaces the old vote. False if ignored (under "host": anyone but the host). */
   vote(playerId: string, modeId: string): boolean {
     if (this._phase !== "voting" || !this.host.players.has(playerId) || !this.options.includes(modeId)) return false;
+    if (this.cfg.selection === "host" && playerId !== this.hostId) return false;
     this.votes.set(playerId, modeId);
     this.emit({ t: "voteTally", votes: this.tally() });
     return true;
@@ -362,7 +430,7 @@ export class MatchFlow {
         this.timerMs -= dtMs;
         if (this.timerMs <= 0) {
           if (this._round >= this.cfg.roundsPerMatch) this.beginMatchEnd();
-          else this.beginVote();
+          else this.nextRound();
         }
         return;
       case "matchEnd":
@@ -386,21 +454,38 @@ export class MatchFlow {
 
   // ───────── phases ─────────
 
-  private beginVote(): void {
+  /** The next round: a vote, or (selection "random" / a one-mode pool) straight to the countdown. */
+  private nextRound(): void {
     this._round++;
     this.mode = null;
     this.ctx = null;
     this.votes.clear();
-    this.options = this.pickOptions();
+    const pool = this.cfg.pool;
+    // A one-mode pool chosen in the room settings has nothing to vote on. (An unconfigured flow
+    // with a one-mode registry still votes: tests pin a single mode and expect the vote phase.)
+    if ((pool.length === 1 && this.cfg.poolConfigured) || this.cfg.selection === "random") {
+      const prev = this.lastModeId;
+      const choices = pool.length > 1 && prev !== undefined && pool.includes(prev) ? pool.filter((id) => id !== prev) : pool;
+      const chosen = choices.length === 1 ? choices[0]! : choices[Math.floor(this.rng() * choices.length)]!;
+      this.options = [];
+      this.beginCountdown(chosen);
+      return;
+    }
+    const hostPicks = this.cfg.selection === "host";
+    this.options = hostPicks ? [...pool] : this.pickOptions(pool);
     this._phase = "voting";
-    this.timerMs = this.cfg.voteDurationMs;
+    const duration = hostPicks ? HOST_PICK_TIMEOUT_MS : this.cfg.voteDurationMs;
+    this.timerMs = duration;
     const modes = this.options.map((id) => modeInfo(this.registry[id]!()));
-    this.emit({ t: "voteOptions", modeIds: [...this.options], endsAt: this.clock() + this.cfg.voteDurationMs, modes });
+    const msg: Extract<FlowOutput, { kind: "broadcast" }>["msg"] = hostPicks
+      ? { t: "voteOptions", modeIds: [...this.options], endsAt: this.clock() + duration, modes, hostPicks: true }
+      : { t: "voteOptions", modeIds: [...this.options], endsAt: this.clock() + duration, modes };
+    this.emit(msg);
     this.lobbyChanged();
   }
 
-  private pickOptions(): string[] {
-    const ids = Object.keys(this.registry);
+  private pickOptions(pool: readonly string[]): string[] {
+    const ids = [...pool];
     for (let i = ids.length - 1; i > 0; i--) {
       const j = Math.floor(this.rng() * (i + 1));
       [ids[i], ids[j]] = [ids[j]!, ids[i]!];
@@ -416,6 +501,12 @@ export class MatchFlow {
   }
 
   private maybeEndVoteEarly(): void {
+    if (this.cfg.selection === "host") {
+      // Only the host's vote counts, and it ends the vote (next tick, after its voteTally).
+      const h = this.hostId;
+      if (h !== undefined && this.votes.has(h)) this.timerMs = Math.min(this.timerMs, 0);
+      return;
+    }
     if (!this.cfg.endVoteWhenAllVoted || this.host.players.size === 0) return;
     for (const id of this.host.players.keys()) if (!this.votes.has(id)) return;
     // Resolved on the next tick so the last voteTally goes out first and the flow stays tick-driven.
@@ -439,7 +530,9 @@ export class MatchFlow {
 
   private beginCountdown(modeId: string): void {
     const mode = this.registry[modeId]!();
+    if (isScalableMode(mode)) mode.configure({ timeScale: this.cfg.timeScale });
     this.mode = mode;
+    this.lastModeId = modeId;
     this.island = mode.island();
     this.host.loadIsland(this.island);
     this.participants = [...this.host.players.keys()];

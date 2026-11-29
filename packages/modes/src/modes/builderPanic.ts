@@ -19,6 +19,10 @@
  *   - Round: 180 s cap. Last one standing wins. At the timeout the survivors are placed by
  *     height (whole blocks of feet y, higher first, equal heights share a tier), then the
  *     eliminated in reverse order (same-tick eliminations tie).
+ *   - Round length (M-11, configure({ timeScale = s })): the lava curve is time-compressed:
+ *     grace, ramp and refill interval x s, both rise speeds / s, durationMs x s. So lavaAt(t*s) at
+ *     scale s equals lavaAt(t) at scale 1 (0.6: grace 6 s, surface at ~59 s, cap 108 s), and the
+ *     same number of refills arrive before the lava reaches each height. Block counts stay.
  *   - Without setInventory (a host with no powers) nobody can build; the lava still rises.
  *
  * modeHud: { visuals: { hazardLevel: { y, kind: "lava" } }, inventory: { [id]: n }, status, alive }
@@ -37,8 +41,8 @@ import {
   type Vec3,
 } from "@cb/shared";
 import { makeMagmaShelfIsland } from "../islands/magmaShelf.js";
-import type { TieredGameMode } from "../types.js";
-import { EliminationLog, participantIds, sameJson, stripUndefined, tiersByScore } from "./common.js";
+import type { ModeConfig, ScalableGameMode, TieredGameMode } from "../types.js";
+import { EliminationLog, participantIds, sameJson, scaleMs, stripUndefined, tiersByScore, validTimeScale } from "./common.js";
 
 export const BUILDER_ID = "builder-panic";
 
@@ -78,12 +82,15 @@ export const BUILDER_DEFAULTS = {
 
 const EAT_MARGIN = 8;
 
-export class BuilderPanic implements TieredGameMode {
+export class BuilderPanic implements TieredGameMode, ScalableGameMode {
   readonly id = BUILDER_ID;
   readonly name = "Builder Panic";
   readonly description = "The lava is rising! Build up with your blocks and be the last one above it.";
-  readonly durationMs: number;
-  readonly opts: Required<Omit<BuilderPanicOptions, "island">>;
+  durationMs: number;
+  /** Effective options (after configure's timeScale). */
+  opts: Required<Omit<BuilderPanicOptions, "island">>;
+  timeScale = 1;
+  private readonly base: Required<Omit<BuilderPanicOptions, "island">>;
   private readonly islandFn: () => IslandJson;
 
   /** Current lava surface (world y). */
@@ -104,8 +111,26 @@ export class BuilderPanic implements TieredGameMode {
   constructor(opts: BuilderPanicOptions = {}) {
     const { island, ...rest } = opts;
     this.opts = { ...BUILDER_DEFAULTS, ...stripUndefined(rest) };
+    this.base = { ...this.opts };
     this.durationMs = this.opts.durationMs;
     this.islandFn = island ?? (() => makeMagmaShelfIsland());
+  }
+
+  /** M-11: time-compress the lava curve and refills (relative to the constructor options). Call before setup. */
+  configure(opts: ModeConfig): void {
+    const s = validTimeScale(opts.timeScale);
+    const b = this.base;
+    this.timeScale = s;
+    this.opts = {
+      ...b,
+      durationMs: scaleMs(b.durationMs, s),
+      lavaGraceMs: scaleMs(b.lavaGraceMs, s),
+      lavaRampMs: scaleMs(b.lavaRampMs, s),
+      refillEveryMs: scaleMs(b.refillEveryMs, s),
+      lavaSpeedStart: b.lavaSpeedStart / s,
+      lavaSpeedEnd: b.lavaSpeedEnd / s,
+    };
+    this.durationMs = this.opts.durationMs;
   }
 
   island(): IslandJson {

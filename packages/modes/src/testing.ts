@@ -223,6 +223,8 @@ export class FakeMatchHost implements MatchHost {
   readonly players = new Map<string, PlayerState>();
   readonly loads: string[] = [];
   readonly spawns: Array<{ id: string; pos: Vec3 }> = [];
+  /** MatchHost.hostId (selection "host"). Unset = MatchFlow falls back to the first player. */
+  hostId?: string;
 
   /** The batch 2 power fakes (null with `{ powers: false }`). */
   readonly powers: FakePowers | null;

@@ -13,6 +13,10 @@
  *     cracks one random summit block (power 1, cause "mode") every 2.5 s, so an undefended summit
  *     slowly sinks.
  *   - First to 30 s of hill time wins; otherwise the round ends at 150 s.
+ *   - Round length (M-11, configure({ timeScale })): durationMs and the erosion start scale (0.6:
+ *     90 s round, erosion from 12 s). The 30 s hill-time target does NOT: at 90 s it is still
+ *     reachable by a dominant king, and a timeout ranks by hill time anyway. The crack interval,
+ *     respawn delay and zone are physical tuning and stay as they are.
  *   - Placements by whole seconds of hill time, best first; equal seconds share a tier.
  *
  * modeHud (sent whenever any value changes; whole-second scores keep it to ~1 Hz):
@@ -30,8 +34,8 @@ import {
   type Vec3,
 } from "@cb/shared";
 import { makeHillIsland } from "../islands/hill.js";
-import type { TieredGameMode } from "../types.js";
-import { RespawnQueue, participantIds, sameJson, tiersByScore } from "./common.js";
+import type { ModeConfig, ScalableGameMode, TieredGameMode } from "../types.js";
+import { RespawnQueue, participantIds, sameJson, scaleMs, tiersByScore, validTimeScale } from "./common.js";
 
 export const KOTH_ID = "king-of-the-hill";
 
@@ -61,17 +65,19 @@ export const KOTH_DEFAULTS = {
   summitCrackEveryMs: 2_500,
 } as const;
 
-export class KingOfTheHill implements TieredGameMode {
+export class KingOfTheHill implements TieredGameMode, ScalableGameMode {
   readonly id = KOTH_ID;
   readonly name = "King of the Crumbling Hill";
   readonly description = "Hold the summit alone to score. Everyone else is busy tearing the hill apart under your feet.";
-  readonly durationMs: number;
+  durationMs: number;
+  timeScale = 1;
   readonly scoreTarget: number;
   readonly zoneRadius: number;
   readonly respawnDelayMs: number;
   private readonly zoneBelow: number;
   private readonly zoneAbove: number;
-  private readonly crackDelayMs: number;
+  private crackDelayMs: number;
+  private readonly base: { durationMs: number; crackDelayMs: number };
   private readonly crackEveryMs: number;
   private readonly islandFn: () => IslandJson;
 
@@ -95,6 +101,20 @@ export class KingOfTheHill implements TieredGameMode {
     this.crackDelayMs = opts.summitCrackDelayMs ?? KOTH_DEFAULTS.summitCrackDelayMs;
     this.crackEveryMs = opts.summitCrackEveryMs ?? KOTH_DEFAULTS.summitCrackEveryMs;
     this.islandFn = opts.island ?? (() => makeHillIsland());
+    this.base = { durationMs: this.durationMs, crackDelayMs: this.crackDelayMs };
+  }
+
+  /** M-11: scale the schedule (relative to the constructor options). Call before setup. */
+  configure(opts: ModeConfig): void {
+    const s = validTimeScale(opts.timeScale);
+    this.timeScale = s;
+    this.durationMs = scaleMs(this.base.durationMs, s);
+    this.crackDelayMs = scaleMs(this.base.crackDelayMs, s);
+  }
+
+  /** When the mode starts cracking the summit (round ms, after scaling). */
+  get summitCrackDelayMs(): number {
+    return this.crackDelayMs;
   }
 
   island(): IslandJson {

@@ -23,6 +23,9 @@
  *     but at least 5 s.
  *   - Without giveBlock (a host with no powers) the potato is virtual: it moves on punchHit
  *     (the holder punches someone), never flies, and the HUD still shows it.
+ * Round length (M-11, configure({ timeScale })): durationMs and the whole fuse range (start, step,
+ * jitter, minimum) scale (0.6: 108 s cap, fuses 10.8-12 s down to 7.2 s). The hand-out delays, the
+ * flight timeout and the hand-off minimum do not: they are about throwing, not about round pace.
  * Round: 180 s cap. Placements: survivors tie for first, then reverse elimination order.
  *
  * modeHud: { status, alive, highlightId?, highlightLabel?: "has the potato!", fuseMs? }
@@ -42,8 +45,8 @@ import {
   type Vec3,
 } from "@cb/shared";
 import { makePotatoPitIsland } from "../islands/potatoPit.js";
-import type { TieredGameMode } from "../types.js";
-import { EliminationLog, sameJson, stripUndefined } from "./common.js";
+import type { ModeConfig, ScalableGameMode, TieredGameMode } from "../types.js";
+import { EliminationLog, sameJson, scaleMs, stripUndefined, validTimeScale } from "./common.js";
 
 export const POTATO_ID = "hot-potato";
 
@@ -95,12 +98,15 @@ export type PotatoState =
   | { kind: "held"; holderId: string; since: number; seen: boolean }
   | { kind: "flight"; throwerId: string; since: number };
 
-export class HotPotato implements TieredGameMode {
+export class HotPotato implements TieredGameMode, ScalableGameMode {
   readonly id = POTATO_ID;
   readonly name = "Hot Potato TNT";
   readonly description = "A lit TNT is passed around. Throw it at someone before it blows up in your hands!";
-  readonly durationMs: number;
-  readonly opts: Required<Omit<HotPotatoOptions, "island">>;
+  durationMs: number;
+  /** Effective options (after configure's timeScale). */
+  opts: Required<Omit<HotPotatoOptions, "island">>;
+  timeScale = 1;
+  private readonly base: Required<Omit<HotPotatoOptions, "island">>;
   private readonly islandFn: () => IslandJson;
 
   state: PotatoState = { kind: "waiting", at: 0 };
@@ -118,8 +124,25 @@ export class HotPotato implements TieredGameMode {
   constructor(opts: HotPotatoOptions = {}) {
     const { island, ...rest } = opts;
     this.opts = { ...POTATO_DEFAULTS, ...stripUndefined(rest) };
+    this.base = { ...this.opts };
     this.durationMs = this.opts.durationMs;
     this.islandFn = island ?? (() => makePotatoPitIsland());
+  }
+
+  /** M-11: scale the schedule (relative to the constructor options). Call before setup. */
+  configure(opts: ModeConfig): void {
+    const s = validTimeScale(opts.timeScale);
+    const b = this.base;
+    this.timeScale = s;
+    this.opts = {
+      ...b,
+      durationMs: scaleMs(b.durationMs, s),
+      fuseStartMs: scaleMs(b.fuseStartMs, s),
+      fuseStepMs: scaleMs(b.fuseStepMs, s),
+      fuseJitterMs: scaleMs(b.fuseJitterMs, s),
+      fuseMinMs: scaleMs(b.fuseMinMs, s),
+    };
+    this.durationMs = this.opts.durationMs;
   }
 
   island(): IslandJson {

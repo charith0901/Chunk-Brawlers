@@ -134,6 +134,16 @@ export function stripUndefined<T extends object>(o: T): Partial<T> {
   return out;
 }
 
+/** A usable round-length multiplier (M-11): finite and > 0, else 1. */
+export function validTimeScale(s: unknown): number {
+  return typeof s === "number" && Number.isFinite(s) && s > 0 ? s : 1;
+}
+
+/** Scale a duration in ms (rounded to whole ms). */
+export function scaleMs(ms: number, s: number): number {
+  return Math.round(ms * s);
+}
+
 /** Horizontal (x/z) distance. */
 export function distXZ(a: readonly number[], b: readonly number[]): number {
   return Math.hypot(a[0]! - b[0]!, a[2]! - b[2]!);
