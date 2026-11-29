@@ -419,10 +419,7 @@ export class Match {
         if (ev.target.kind === "player") e.targetId = ev.target.playerId;
         else {
           e.blockType = ev.target.blockType;
-          // The SimEvent has no projectile id; the newest projectile from this thrower is the one just thrown.
-          let best = -1;
-          for (const pr of this.sim.projectiles()) if (pr.throwerId === ev.playerId && pr.id > best) best = pr.id;
-          if (best >= 0) e.projectileId = best;
+          if (ev.projectileId !== undefined) e.projectileId = ev.projectileId;
         }
         event = e;
         break;
