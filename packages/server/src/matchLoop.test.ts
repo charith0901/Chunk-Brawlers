@@ -51,10 +51,9 @@ describe("Match running gameplay + MatchFlow", () => {
 
     match.handleMessage("a", "ready", { t: "ready", ready: true });
     match.handleMessage("b", "ready", { t: "ready", ready: true });
-    expect(match.flow.phase).toBe("voting");
-    const opts = of("a", "voteOptions").at(-1)!;
-    match.handleMessage("a", "vote", { t: "vote", modeId: opts.modeIds[0]! });
-    match.handleMessage("b", "vote", { t: "vote", modeId: opts.modeIds[0]! });
+    // The pinned registry has one mode, so the room's pool has one mode: no vote, straight to countdown.
+    expect(match.flow.phase).toBe("countdown");
+    expect(of("a", "voteOptions")).toHaveLength(0);
     steps(2);
     expect(match.flow.phase).toBe("countdown");
     const start = of("b", "roundStart").at(-1)!;
@@ -217,6 +216,28 @@ describe("Match running gameplay + MatchFlow", () => {
     expect(match.sim.getInventory(a)).toBe(before - 1);
     const placed = of("a", "blockDelta").slice(deltasBefore).flatMap((d) => d.changes).filter((c) => c[3] !== 0);
     expect(placed.length).toBeGreaterThan(0);
+  });
+
+  it("room settings reach the flow: host picks, only the host's vote counts", () => {
+    const { match, of, join } = setup({ "king-of-the-hill": kingOfTheHill, "dig-down": digDown });
+    join("a", "Alice");
+    join("b", "Bob");
+    match.handleMessage("a", "roomSettings", { t: "roomSettings", settings: { selection: "host", rounds: 3, roundLength: "short" } });
+    expect(of("b", "lobby").at(-1)!.settings).toMatchObject({ selection: "host", rounds: 3, roundLength: "short" });
+    match.handleMessage("a", "start", { t: "start" }); // host starts without anyone ready
+    expect(match.flow.phase).toBe("voting");
+    const opts = of("b", "voteOptions").at(-1)!;
+    expect(opts.hostPicks).toBe(true);
+    expect(match.flow.totalRounds).toBe(3);
+    match.handleMessage("b", "vote", { t: "vote", modeId: "dig-down" }); // guest: ignored
+    match.step();
+    expect(match.flow.phase).toBe("voting");
+    match.handleMessage("a", "vote", { t: "vote", modeId: "king-of-the-hill" });
+    match.step();
+    expect(of("b", "roundStart").at(-1)!.modeId).toBe("king-of-the-hill");
+    // Short rounds: King of the Hill's 150 s cap scaled by 0.6.
+    const rs = of("b", "roundStart").at(-1)!;
+    expect(Math.round((rs.endsAt - rs.startsAt) / 1000)).toBe(90);
   });
 });
 

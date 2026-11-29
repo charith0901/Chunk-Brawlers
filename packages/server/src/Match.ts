@@ -183,6 +183,10 @@ export class Match {
       get players() {
         return self.statesById;
       },
+      /** Room host's player id (MatchFlow "host picks" selection). */
+      get hostId() {
+        return self.hostId || undefined;
+      },
       loadIsland: (island) => this.loadIsland(island),
       spawnPlayer: (id, pos) => {
         if (!this.sim.hasPlayer(id)) return;

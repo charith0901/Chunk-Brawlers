@@ -138,7 +138,7 @@ export class BrawlRoom extends Room<{ metadata: { code: string } }> {
       client.sessionId,
       this.clock.setTimeout(() => {
         this.joinTimers.delete(client.sessionId);
-        if (!this.match.isJoined(client.sessionId)) client.leave();
+        if (!this.match.isJoined(client.sessionId)) client.leave(CloseCode.CONSENTED); // no SDK auto-reconnect
       }, this.deps.joinTimeoutMs),
     );
   }
