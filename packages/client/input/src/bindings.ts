@@ -2,11 +2,20 @@
  * Action → physical input bindings.
  * Keys use `KeyboardEvent.code` (layout-independent, e.g. "KeyW" stays put on AZERTY).
  * Mouse buttons use "Mouse<button>": "Mouse0" = left, "Mouse1" = middle, "Mouse2" = right.
+ * Mouse buttons only count while the canvas holds pointer lock (see controller.ts).
+ *
+ * Defaults:
+ *   move     W A S D / arrow keys
+ *   jump     Space
+ *   punch    left mouse, J
+ *   grab     right mouse, E, K
+ *   dive     Shift, L
+ *   place    F, Q, middle mouse (I-4: places a block when the mode gave you an inventory)
  */
 
-export type Action = "forward" | "back" | "left" | "right" | "jump" | "punch" | "grab" | "dive";
+export type Action = "forward" | "back" | "left" | "right" | "jump" | "punch" | "grab" | "dive" | "place";
 
-export const ACTIONS: readonly Action[] = ["forward", "back", "left", "right", "jump", "punch", "grab", "dive"];
+export const ACTIONS: readonly Action[] = ["forward", "back", "left", "right", "jump", "punch", "grab", "dive", "place"];
 
 export type Bindings = Record<Action, string[]>;
 
@@ -19,6 +28,7 @@ export const DEFAULT_BINDINGS: Readonly<Record<Action, readonly string[]>> = {
   punch: ["Mouse0", "KeyJ"],
   grab: ["Mouse2", "KeyE", "KeyK"],
   dive: ["ShiftLeft", "ShiftRight", "KeyL"],
+  place: ["KeyF", "KeyQ", "Mouse1"],
 };
 
 /** Fresh, mutable copy of the defaults with optional per-action overrides. */
