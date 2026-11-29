@@ -78,7 +78,9 @@ client                                   server
 
 ## Game modes
 
-The server's round manager owns a `ModeContext` and calls `setup` → (`onTick`, `onPlayerFell`, `onKnockout?`)… → `isFinished` / timeout → `getPlacements`. Modes may implement optional `getPlacementTiers` so tied players share points. `@cb/modes`' `MatchFlow` drives all of this: the server implements its `MatchHost` and broadcasts what `flow.drain()` returns. Modes affect the game only through `ModeContext` helpers (`eliminate`, `teleport`, `addScore`, `setHud`, `announce`, `endRound`) and `ctx.world`. They never import server code.
+The server's round manager owns a `ModeContext` and calls `setup` → (`onTick`, `onPlayerFell`, `onKnockout?`)… → `isFinished` / timeout → `getPlacements`. **Mode HUD and visuals (Phase 4):** modes send `ctx.setHud(data)` following `ModeHudData` (`visuals` for the renderer: ring, zone, goal, hazardLevel; plus `scores`, `scoreLabel`, `scoreTarget`, `status`, `highlightId`). Telegraphed hazards go out through `ctx.emitEvent({kind:"hazardWarning"...})` and later `hazardImpact`. Client-app passes `modeHud.data.visuals` to the renderer, and the UI shows the rest.
+
+Modes may implement optional `getPlacementTiers` so tied players share points. `@cb/modes`' `MatchFlow` drives all of this: the server implements its `MatchHost` and broadcasts what `flow.drain()` returns. Modes affect the game only through `ModeContext` helpers (`eliminate`, `teleport`, `addScore`, `setHud`, `announce`, `endRound`) and `ctx.world`. They never import server code.
 
 ## Changing a contract
 

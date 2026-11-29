@@ -55,6 +55,22 @@ Status: `todo` · `doing` · `review` · `done` · `blocked`. Owners update only
 | Q-2 | Desync checker: every bot's world hash == server's | QA | Q-1 | **8 bots, 5 min, 0 desyncs** | done |
 | Q-3 | Bandwidth + tick-time report | QA | Q-1 | < 20 KB/s per client, tick < 8 ms | done (soak: 0 desyncs, 7.1 KB/s, tick p95 4.2 ms) |
 
-## Phase 4: Expand (backlog)
+## Phase 4: Expand
 
-Ground pound, dive · mobile joystick/buttons + auto-aim · each further minigame (one task each) · islands · cosmetics · results replay.
+Batch 1 (parallel, no new mechanics; contracts: `ModeHudData`/`ModeVisuals` in shared/mode.ts, GameEvent `hazardWarning`/`hazardImpact`, optional `ModeContext.emitEvent`):
+
+| ID | Task | Owner | Depends | Done when | Status |
+|---|---|---|---|---|---|
+| M-3 | King of the Crumbling Hill (+ hill island with `peak` marker) | Modes | P4 contracts | scoring on zone, contested rule, hill erodes; tests | todo |
+| M-4 | Meteor Shower (+ island): telegraphed hazards via emitEvent, craters | Modes | P4 contracts | warnings precede impacts; craters; tests | todo |
+| M-5 | Dig Down (+ thick island, goal portal below) | Modes | P4 contracts | first through the bottom in the goal wins; tests | todo |
+| M-6 | Implement `ModeContext.emitEvent`; LBS also sends `visuals.ring` + `status` | Modes | P4 contracts | server receives events via flow.drain() | todo |
+| R-5 | Mode visuals from `ModeVisuals` (ring, zone, goal portal) + hazard warnings/impacts | Rendering | P4 contracts | visible in demo with mock modeHud/events | todo |
+| R-6 | Island themes (grass/ice/candy/lava/junkyard palettes + sky/sea tint) | Rendering | — | theme switches on worldInit | todo |
+| R-7 | Thrown blocks in flight (`thrown`/`projectileEnd` arcs) | Rendering | — | arc matches gravity; ends on projectileEnd | todo |
+| I-3 | Mobile touch controls: joystick, Jump/Punch/Grab/Dive buttons, drag-to-look, auto-follow yaw | Input | — | touch tests; frames pass isClientMsg | todo |
+| U-4 | Mode HUD from `ModeHudData` (status line, mini scoreboard, highlight); hide `visuals`; tidy LBS panel | UI | P4 contracts | renders mock data for each new mode | todo |
+| U-5 | Mobile layout (small screens, safe areas, no overlap with touch buttons) | UI | I-3 (layout zones) | readable at 375×667 | todo |
+| A-2 | Wire touch input, `modeHud` → renderer visuals, mode registry in vote | Architect | batch 1 | 3 modes playable in browser | todo |
+
+Batch 2 (needs gameplay + protocol work first): Hot Potato TNT (lit TNT carry + fuse), Bridge Rush (teams), Builder Panic (block placing + lava). Later: cosmetics/skins, knockout replay, daily challenges.

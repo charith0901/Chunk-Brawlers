@@ -9,6 +9,8 @@
  *
  * 2026-11-29: added welcome.serverTime?, snapshot.serverTime?, voteOptions.modes?, roundStart.modeName?
  *   (all optional, additive). Affects: server (should fill them), ui (consumes). Request: ui-to-architect-vote-meta-and-clock.
+ * 2026-11-29: added GameEvent hazardWarning/hazardImpact (additive; Phase 4 Meteor Shower). Affects: modes, render.
+ *   modeHud data conventions: see ModeHudData / ModeVisuals in mode.ts.
  * 2026-11-29: added worldInit.tick? (additive). Affects: server (fills), qa (orders reloads vs checkpoints).
  * 2026-11-29: added GameEvent "thrown" and "projectileEnd" (additive). Affects: server (forward from
  *   @cb/gameplay SimEvents in N-4), render (draw arcs), ui (killfeed). Request: gameplay-to-architect-throw-events-and-tuning.
@@ -54,6 +56,13 @@ export type GameEvent =
   /** Something left a player's hands. Clients animate the arc: pos + vel·t + ½·PHYSICS.gravity·t² (y only).
    *  projectileId is set for thrown blocks and matches the later projectileEnd. (@cb/gameplay's SimEvent "thrown" lacks it today; see N-4.) */
   | { kind: "thrown"; playerId: string; projectileId?: number; blockType?: BlockType; targetId?: string; pos: Vec3; vel: Vec3 }
+  /**
+   * A telegraphed hazard (Meteor Shower) will hit `pos` at `impactAt` (server epoch ms).
+   * Clients draw a growing shadow/target. `id` matches the later hazardImpact.
+   */
+  | { kind: "hazardWarning"; id: number; hazard: "meteor"; pos: Vec3; radius: number; impactAt: number }
+  /** The hazard landed: VFX (its block damage arrives as blockDelta). */
+  | { kind: "hazardImpact"; id: number; hazard: "meteor"; pos: Vec3; radius: number }
   /** A thrown block landed (its impact damage arrives as blockDelta). */
   | { kind: "projectileEnd"; projectileId: number; pos: Vec3 }
   | { kind: "announce"; text: string };

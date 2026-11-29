@@ -25,8 +25,10 @@ export interface ModeContext {
   /** Add mode-local score (King of the Hill, etc.). */
   addScore(playerId: string, amount: number): void;
   getScore(playerId: string): number;
-  /** Send mode-specific HUD data to all clients (ServerMsg.modeHud). Throttled by the server. */
+  /** Send mode-specific HUD data to all clients (ServerMsg.modeHud). Throttled by the server. Use the ModeHudData keys below. */
   setHud(data: Record<string, unknown>): void;
+  /** Broadcast a game event (e.g. hazardWarning/hazardImpact) to every client. Added Phase 4. */
+  emitEvent?(event: import("./protocol.js").GameEvent): void;
   /** Broadcast a short text announcement. */
   announce(text: string): void;
   /** Ask the round manager to end the round after this tick. */
@@ -62,3 +64,36 @@ export interface GameMode {
 }
 
 export type GameModeFactory = () => GameMode;
+
+// ───────── modeHud conventions (Phase 4) ─────────
+// ServerMsg "modeHud" carries `data: Record<string, unknown>`. Modes SHOULD use these keys so the
+// renderer and the UI can show any mode without mode-specific code. Unknown extra keys are allowed
+// (the UI may show them in a generic panel). Added 2026-11-29. Affects: modes, render, ui, client-app.
+
+/** World-space overlays the renderer draws for the current mode. Never shown as text. */
+export interface ModeVisuals {
+  /** Safe area that shrinks over time (Last Block Standing). Outside it the island crumbles. */
+  ring?: { center: [number, number, number]; radius: number };
+  /** Scoring zone (King of the Crumbling Hill). `ownerId` = player currently scoring. */
+  zone?: { center: [number, number, number]; radius: number; ownerId?: string; contested?: boolean };
+  /** Goal portal players must reach (Dig Down: below the island). */
+  goal?: { center: [number, number, number]; radius: number };
+  /** A rising hazard plane, e.g. lava (Builder Panic, later). */
+  hazardLevel?: { y: number; kind: "lava" };
+}
+
+export interface ModeHudData {
+  /** For the renderer only. */
+  visuals?: ModeVisuals;
+  /** Per-player mode score, shown as a mini scoreboard (KotH seconds on the hill, Dig Down depth...). */
+  scores?: Record<string, number>;
+  /** Label for `scores`, e.g. "Hill time" or "Depth". */
+  scoreLabel?: string;
+  /** Optional score needed to win, shown next to the label (e.g. 30 for "first to 30 s"). */
+  scoreTarget?: number;
+  /** One short status line, e.g. "Ring closing!" or "Meteors incoming". */
+  status?: string;
+  /** A highlighted player (KotH king, Hot Potato holder). */
+  highlightId?: string;
+  [key: string]: unknown;
+}
