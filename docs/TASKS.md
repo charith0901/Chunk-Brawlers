@@ -51,9 +51,9 @@ Status: `todo` · `doing` · `review` · `done` · `blocked`. Owners update only
 | N-4 | Server integrates world + gameplay + modes (authoritative); fills serverTime, voteOptions.modes, roundStart.modeName; forwards thrown/projectileEnd/punchHit/knockout events (needs Gameplay to add projectileId to SimEvent "thrown") | Netcode | M-2, G-4 | — | todo |
 | N-5 | Snapshot bandwidth: drop static fields (name/skin → lobby), omit defaults, quantize floats, encode once per tick | Netcode | N-4 | QA soak < 20 KB/s per client with 8 bots | todo |
 | A-1 | client-app wiring: net + prediction + render + input + ui | Architect | N-4, R-4, I-2, U-3 | 2 browser tabs can brawl | todo |
-| Q-1 | Bot clients (`@colyseus/sdk`), 8 bots random inputs | QA | N-3 | bots run 5 min headless | todo |
-| Q-2 | Desync checker: every bot's world hash == server's | QA | Q-1 | **8 bots, 5 min, 0 desyncs** | todo |
-| Q-3 | Bandwidth + tick-time report | QA | Q-1 | < 20 KB/s per client, tick < 8 ms | todo |
+| Q-1 | Bot clients (`@colyseus/sdk`), 8 bots random inputs | QA | N-3 | bots run 5 min headless | done |
+| Q-2 | Desync checker: every bot's world hash == server's | QA | Q-1 | **8 bots, 5 min, 0 desyncs** | done |
+| Q-3 | Bandwidth + tick-time report | QA | Q-1 | < 20 KB/s per client, tick < 8 ms | blocked (soak 25.7 KB/s vs 20; needs N-5) |
 
 ## Phase 4: Expand (backlog)
 
