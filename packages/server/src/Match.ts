@@ -10,6 +10,8 @@
  * N-4: players are simulated by @cb/gameplay's authoritative Sim, and rounds are run by
  * @cb/modes' MatchFlow (Match implements its MatchHost). `await initPhysics()` before constructing.
  * N-5: snapshots go out packed (shared/snapshot.ts); name/skin travel only in `lobby`.
+ * N-6: room settings (host only, lobby only), kick, host start and profile changes. Every `lobby`
+ * carries `settings`; maxPlayers/locked are enforced by BrawlRoom.onAuth (see canAdmit).
  */
 import {
   INPUT_RATE,
@@ -17,8 +19,13 @@ import {
   TICK_MS,
   TICK_RATE,
   createRng,
+  ROUND_LENGTH_SCALE,
+  defaultRoomSettings,
   emptyInput,
+  formatSkin,
   isClientMsg,
+  isValidSkin,
+  sanitizeRoomSettings,
   packPlayer,
   type BlockDelta,
   type ClientMsg,
@@ -31,12 +38,14 @@ import {
   type PackedPlayer,
   type PlayerState,
   type PlayerStatus,
+  type ModeSelection,
+  type RoomSettings,
   type ServerMsg,
   type Vec3,
   type WireSnapshot,
 } from "@cb/shared";
 import { createSim, type Sim, type SimEvent } from "@cb/gameplay";
-import { MatchFlow, type MatchFlowOptions, type MatchHost } from "@cb/modes";
+import { MODE_REGISTRY, MatchFlow, type MatchFlowOptions, type MatchHost } from "@cb/modes";
 import { TokenBucket } from "./rateLimit.js";
 
 /** Anything the match sends: a logical ServerMsg, or a packed snapshot. */
@@ -45,7 +54,23 @@ export type OutMsg = ServerMsg | WireSnapshot;
 /** Where the match writes outgoing messages. `sessionId` is the transport-level connection id. */
 export interface MatchSink {
   send(sessionId: string, msg: OutMsg): void;
+  /**
+   * Disconnect a session (host kick). The transport must then report it through `Match.disconnect`.
+   * Optional: without it, Match runs `disconnect` itself.
+   */
+  kick?(sessionId: string): void;
 }
+
+/** What `MatchFlow.configure` takes (added by the Modes agent, M-11). Feature-detected, see applyFlowSettings. */
+export interface FlowSettings {
+  roundsPerMatch: number;
+  modePool: string[];
+  selection: ModeSelection;
+  timeScale: number;
+}
+
+/** Why a join is refused by `Match.canAdmit` (BrawlRoom turns these into Colyseus join errors). */
+export const JOIN_ERRORS = { locked: "Room is locked", full: "Room is full" } as const;
 
 export interface MatchOptions {
   roomCode: string;
@@ -64,6 +89,8 @@ export interface MatchOptions {
   flow?: Partial<Omit<MatchFlowOptions, "host" | "seed" | "clock" | "lobbyIsland">>;
   /** Players needed (all ready) before a match starts. Default 1, so you can practise alone. */
   minPlayersToStart?: number;
+  /** Initial room settings over the defaults (sanitized). `flow.roundsPerMatch` also seeds `rounds` when valid. */
+  settings?: Partial<RoomSettings>;
 }
 
 export interface MatchStats {
@@ -73,6 +100,8 @@ export interface MatchStats {
   droppedRateLimited: number;
   /** Input frames with seq ≤ the last accepted seq, or overflowing the queue. */
   droppedStale: number;
+  /** Valid messages the sender may not send now: non-host settings/kick/start, wrong phase, start while hostCanStart is off. */
+  droppedUnauthorized: number;
 }
 
 interface Player {
@@ -98,7 +127,7 @@ export class Match {
   readonly world: IWorld;
   readonly sim: Sim;
   readonly flow: MatchFlow;
-  readonly stats: MatchStats = { droppedInvalid: 0, droppedRateLimited: 0, droppedStale: 0 };
+  readonly stats: MatchStats = { droppedInvalid: 0, droppedRateLimited: 0, droppedStale: 0, droppedUnauthorized: 0 };
   readonly rng: () => number;
 
   private readonly sink: MatchSink;
@@ -106,6 +135,9 @@ export class Match {
   private readonly clock: () => number;
   private readonly minPlayersToStart: number;
   private island: IslandJson;
+  private _settings: RoomSettings;
+  /** Mode ids settings may name (the flow's registry). */
+  private readonly knownModes: readonly string[];
 
   /** Connected sessions (players or not). */
   private readonly sessions = new Set<string>();
@@ -184,6 +216,11 @@ export class Match {
       setCatchable: (types) => this.sim.setCatchable(types),
     };
     this.flow = new MatchFlow({ ...opts.flow, host, seed: opts.seed ?? 1, clock: this.clock, lobbyIsland: opts.island });
+
+    this.knownModes = Object.keys(opts.flow?.registry ?? MODE_REGISTRY);
+    const initial: Record<string, unknown> = {};
+    if (opts.flow?.roundsPerMatch !== undefined) initial.rounds = opts.flow.roundsPerMatch;
+    this._settings = sanitizeRoomSettings({ ...initial, ...opts.settings }, defaultRoomSettings(this.knownModes), this.knownModes);
   }
 
   // ───────── queries ─────────
@@ -203,6 +240,36 @@ export class Match {
 
   get playerCount(): number {
     return this.players.size;
+  }
+
+  /** Current room settings (a copy). */
+  get settings(): RoomSettings {
+    return { ...this._settings, modePool: [...this._settings.modePool] };
+  }
+
+  /**
+   * May a new connection take a seat? The first connection (the room's creator) always may.
+   * Otherwise refused when locked or when connected sessions ≥ settings.maxPlayers.
+   */
+  canAdmit(): { ok: true } | { ok: false; reason: keyof typeof JOIN_ERRORS; message: string } {
+    if (this.sessions.size === 0) return { ok: true };
+    if (this._settings.locked) return { ok: false, reason: "locked", message: JOIN_ERRORS.locked };
+    if (this.sessions.size >= this._settings.maxPlayers) return { ok: false, reason: "full", message: JOIN_ERRORS.full };
+    return { ok: true };
+  }
+
+  /** Push the room settings into MatchFlow.configure, if this MatchFlow has it (M-11). True if it was called. */
+  applyFlowSettings(): boolean {
+    const flow = this.flow as unknown as { configure?: (s: FlowSettings) => void };
+    if (typeof flow.configure !== "function") return false;
+    const s = this._settings;
+    flow.configure({
+      roundsPerMatch: s.rounds,
+      modePool: [...s.modePool],
+      selection: s.selection,
+      timeScale: ROUND_LENGTH_SCALE[s.roundLength],
+    });
+    return true;
   }
 
   isJoined(sessionId: string): boolean {
@@ -238,6 +305,7 @@ export class Match {
       hostId: this.hostId,
       round: this.flow.round,
       totalRounds: this.flow.totalRounds,
+      settings: this.settings,
     };
   }
 
@@ -297,7 +365,72 @@ export class Match {
         this.flow.vote(p.state.id, msg.modeId);
         this.drainFlow();
         break;
+      case "roomSettings":
+        this.onRoomSettings(p, msg);
+        break;
+      case "kick":
+        this.onKick(p, msg);
+        break;
+      case "start":
+        this.onHostStart(p);
+        break;
+      case "profile":
+        this.onProfile(p, msg);
+        break;
     }
+  }
+
+  private isHost(p: Player): boolean {
+    return this.hostSession === p.sessionId;
+  }
+
+  private onRoomSettings(p: Player, msg: ClientMsgOf<"roomSettings">): void {
+    if (!this.isHost(p) || this.flow.phase !== "lobby") {
+      this.stats.droppedUnauthorized++;
+      return;
+    }
+    this._settings = sanitizeRoomSettings(msg.settings, this._settings, this.knownModes, this.players.size);
+    this.applyFlowSettings();
+    this.broadcast(this.lobbyMsg());
+  }
+
+  private onKick(p: Player, msg: ClientMsgOf<"kick">): void {
+    if (!this.isHost(p)) {
+      this.stats.droppedUnauthorized++;
+      return;
+    }
+    let target: Player | undefined;
+    for (const q of this.players.values()) if (q.state.id === msg.playerId) target = q;
+    if (!target || target === p) {
+      this.stats.droppedInvalid++;
+      return;
+    }
+    this.sink.send(target.sessionId, { t: "event", event: { kind: "announce", text: "You were kicked by the host" } });
+    // The normal disconnect path (lobby, host handover, flow.playerLeft) follows from the transport.
+    if (this.sink.kick) this.sink.kick(target.sessionId);
+    else this.disconnect(target.sessionId);
+  }
+
+  private onHostStart(p: Player): void {
+    if (!this.isHost(p) || this.flow.phase !== "lobby" || !this._settings.hostCanStart || this.players.size < 1) {
+      this.stats.droppedUnauthorized++;
+      return;
+    }
+    this.startMatch();
+  }
+
+  private onProfile(p: Player, msg: ClientMsgOf<"profile">): void {
+    const phase = this.flow.phase;
+    if (phase === "countdown" || phase === "round") {
+      this.stats.droppedUnauthorized++;
+      return;
+    }
+    if (msg.name !== undefined) {
+      const name = msg.name.trim();
+      if (name.length > 0) p.state.name = name;
+    }
+    if (msg.skin !== undefined && isValidSkin(msg.skin)) p.state.skin = msg.skin;
+    this.broadcast(this.lobbyMsg());
   }
 
   private onJoinMsg(sessionId: string, msg: ClientMsgOf<"join">): void {
@@ -308,7 +441,7 @@ export class Match {
     }
     const num = this.nextPlayerNum++;
     const id = `p${num}`;
-    const state = this.sim.addPlayer(id, this.nextSpawn(), { name: msg.name.trim(), skin: msg.skin ?? String(num) });
+    const state = this.sim.addPlayer(id, this.nextSpawn(), { name: msg.name.trim(), skin: isValidSkin(msg.skin) ? msg.skin : formatSkin(num) });
     const p: Player = {
       sessionId,
       state,
@@ -360,6 +493,11 @@ export class Match {
   private maybeStart(): void {
     if (this.flow.phase !== "lobby" || this.players.size < this.minPlayersToStart) return;
     for (const p of this.players.values()) if (!p.ready) return;
+    this.startMatch();
+  }
+
+  private startMatch(): void {
+    this.applyFlowSettings();
     if (this.flow.start()) this.drainFlow();
   }
 

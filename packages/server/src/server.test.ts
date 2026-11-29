@@ -208,6 +208,155 @@ describe("BrawlRoom over sockets", () => {
   });
 });
 
+describe("room customization (N-6)", () => {
+  const codeOf = (c: TestClient) => c.of("welcome")[0]!.roomCode;
+  const idOf = (c: TestClient) => c.of("welcome")[0]!.playerId;
+  /** Wait until the server has counted `n` more unauthorized drops than `before`. */
+  const waitDropped = (c: TestClient, before: number, n = 1) =>
+    waitFor(() => serverRoom(c).match.stats.droppedUnauthorized >= before + n);
+
+  it("every lobby carries settings; a non-host's roomSettings is ignored and counted", async () => {
+    const a = await host("A");
+    const b = await guest(codeOf(a), "B");
+    const lobby = await b.waitFor(() => b.of("lobby").find((l) => l.players.length === 2));
+    expect(lobby.settings).toMatchObject({ rounds: 5, roundLength: "normal", selection: "vote", maxPlayers: 8, locked: false, hostCanStart: true });
+    const room = serverRoom(a);
+    const before = room.match.stats.droppedUnauthorized;
+    const lobbies = a.of("lobby").length;
+    b.send({ t: "roomSettings", settings: { rounds: 3, locked: true } });
+    await waitDropped(a, before);
+    expect(room.match.settings.rounds).toBe(5);
+    expect(room.match.settings.locked).toBe(false);
+    expect(a.of("lobby").length).toBe(lobbies);
+  });
+
+  it("the host's change is sanitized and broadcast to everyone", async () => {
+    const a = await host("A");
+    const b = await guest(codeOf(a), "B");
+    const pool = serverRoom(a).match.settings.modePool;
+    expect(pool.length).toBeGreaterThan(1);
+    a.sendRaw("roomSettings", {
+      t: "roomSettings",
+      settings: { rounds: 3, roundLength: "short", maxPlayers: 99, modePool: ["nope", pool[1]], selection: "host", locked: "yes" },
+    });
+    for (const c of [a, b]) {
+      const l = await c.waitFor(() => c.of("lobby").find((m) => m.settings?.rounds === 3));
+      expect(l.settings).toMatchObject({ rounds: 3, roundLength: "short", maxPlayers: 16, modePool: [pool[1]], selection: "host", locked: false });
+    }
+    // maxPlayers can't drop below the players already in the room.
+    a.send({ t: "roomSettings", settings: { maxPlayers: 1 } });
+    const l = await a.waitFor(() => a.of("lobby").find((m) => m.settings?.maxPlayers === 2));
+    expect(l.settings?.maxPlayers).toBe(2);
+  });
+
+  it(`joining a locked room fails with "Room is locked"`, async () => {
+    const a = await host("A");
+    a.send({ t: "roomSettings", settings: { locked: true } });
+    await a.waitFor(() => a.of("lobby").find((l) => l.settings?.locked));
+    const err = await TestClient.join(endpoint, codeOf(a)).then(
+      () => null,
+      (e: unknown) => e as { code?: number; message: string },
+    );
+    expect(err).not.toBeNull();
+    expect(err!.message).toBe("Room is locked");
+    expect(err!.code).toBe(525); // ErrorCode.AUTH_FAILED
+    expect(serverRoom(a).match.sessionCount).toBe(1);
+  });
+
+  it(`joining a full room (maxPlayers 2, 2 players) fails with "Room is full"`, async () => {
+    const a = await host("A");
+    await guest(codeOf(a), "B");
+    a.send({ t: "roomSettings", settings: { maxPlayers: 2 } });
+    await a.waitFor(() => a.of("lobby").find((l) => l.settings?.maxPlayers === 2));
+    await expect(TestClient.join(endpoint, codeOf(a))).rejects.toThrow("Room is full");
+    // Raise it and a third player gets in.
+    a.send({ t: "roomSettings", settings: { maxPlayers: 3 } });
+    await a.waitFor(() => a.of("lobby").find((l) => l.settings?.maxPlayers === 3));
+    await guest(codeOf(a), "C");
+    expect(serverRoom(a).match.playerCount).toBe(3);
+  });
+
+  it("kick: the target gets the announce and is disconnected; the others see the lobby without them", async () => {
+    const a = await host("A");
+    const b = await guest(codeOf(a), "B");
+    const c = await guest(codeOf(a), "C");
+    await a.waitFor(() => a.of("lobby").find((l) => l.players.length === 3));
+    const room = serverRoom(a);
+
+    // Non-hosts can't kick; the host can't kick themself.
+    const before = room.match.stats.droppedUnauthorized;
+    c.send({ t: "kick", playerId: idOf(b) });
+    await waitDropped(a, before);
+    const invalid = room.match.stats.droppedInvalid;
+    a.send({ t: "kick", playerId: idOf(a) });
+    await waitFor(() => room.match.stats.droppedInvalid > invalid);
+    expect(room.match.playerCount).toBe(3);
+
+    let closeCode: number | undefined;
+    b.room.onLeave((code: number) => {
+      closeCode = code;
+    });
+    const seen = [a.of("lobby").length, c.of("lobby").length];
+    a.send({ t: "kick", playerId: idOf(b) });
+    await b.waitFor(() => closeCode !== undefined);
+    expect(closeCode).toBe(4000); // CloseCode.CONSENTED: the SDK does not try to reconnect
+    expect(b.of("event").some((e) => e.event.kind === "announce" && e.event.text === "You were kicked by the host")).toBe(true);
+    for (const [i, o] of [a, c].entries()) {
+      const l = await o.waitFor(() => o.of("lobby").slice(seen[i]).find((m) => m.players.length === 2));
+      expect(l.players.map((p) => p.name)).toEqual(["A", "C"]);
+    }
+    expect(room.match.playerCount).toBe(2);
+  });
+
+  it("host start begins voting without everyone ready; refused when hostCanStart is off", async () => {
+    const a = await host("A");
+    const b = await guest(codeOf(a), "B");
+    const room = serverRoom(a);
+
+    a.send({ t: "roomSettings", settings: { hostCanStart: false } });
+    await a.waitFor(() => a.of("lobby").find((l) => l.settings?.hostCanStart === false));
+    const before = room.match.stats.droppedUnauthorized;
+    a.send({ t: "start" });
+    await waitDropped(a, before);
+    expect(room.match.flow.phase).toBe("lobby");
+
+    a.send({ t: "roomSettings", settings: { hostCanStart: true } });
+    await a.waitFor(() => a.of("lobby").find((l) => l.settings?.hostCanStart === true));
+    b.send({ t: "start" }); // not the host
+    await waitDropped(a, before, 2);
+    expect(room.match.flow.phase).toBe("lobby");
+
+    a.send({ t: "start" }); // nobody is ready
+    await b.waitFor(() => b.of("voteOptions")[0]);
+    await b.waitFor(() => b.of("lobby").find((l) => l.phase === "voting"));
+    expect(room.match.flow.phase).toBe("voting");
+
+    // Settings are lobby-only.
+    a.send({ t: "roomSettings", settings: { rounds: 1 } });
+    await waitDropped(a, before, 3);
+    expect(room.match.settings.rounds).toBe(5);
+  });
+
+  it("profile changes show up in lobby; invalid skins are ignored (and replaced on join)", async () => {
+    const a = await host("A");
+    const c = await TestClient.join(endpoint, codeOf(a));
+    clients.push(c);
+    c.send({ t: "join", name: "B", skin: "99:jetpack" });
+    await c.waitFor(() => c.of("welcome")[0]);
+    const lobby = await a.waitFor(() => a.of("lobby").find((l) => l.players.length === 2));
+    expect(lobby.players[1]!.skin).toBe("2:none"); // formatSkin(playerNum 2)
+
+    c.send({ t: "profile", name: "  Bobby  ", skin: "3:crown" });
+    const l1 = await a.waitFor(() => a.of("lobby").find((l) => l.players[1]?.name === "Bobby"));
+    expect(l1.players[1]!.skin).toBe("3:crown");
+
+    const n = a.of("lobby").length;
+    c.send({ t: "profile", skin: "42:crown" });
+    await a.waitFor(() => a.of("lobby").length > n);
+    expect(a.of("lobby").at(-1)!.players[1]).toMatchObject({ name: "Bobby", skin: "3:crown" });
+  });
+});
+
 describe("cleanup", () => {
   it("rooms dispose once everyone leaves", async () => {
     const a = await host("A");
