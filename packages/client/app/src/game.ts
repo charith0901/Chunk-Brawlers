@@ -143,11 +143,19 @@ export function startGame(appEl: HTMLElement, uiEl: HTMLElement): GameClient {
       case "blockDelta":
         world.applyDeltas(msg.changes); // renderer + client sim terrain follow via world.onDelta
         break;
-      case "modeHud":
-        renderer.setModeVisuals((msg.data as ModeHudData).visuals ?? null);
+      case "modeHud": {
+        const hud = msg.data as ModeHudData;
+        renderer.setModeVisuals(hud.visuals ?? null);
+        // Builder Panic: the touch Build button shows only while you have blocks.
+        touch?.setInventory(myId ? hud.inventory?.[myId] : undefined);
+        break;
+      }
+      case "roundStart":
+        touch?.setInventory(undefined);
         break;
       case "roundEnd":
         renderer.setModeVisuals(null);
+        touch?.setInventory(undefined);
         break;
       case "lobby":
         phase = msg.phase;
