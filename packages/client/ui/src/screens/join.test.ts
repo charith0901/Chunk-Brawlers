@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
 import { NAME_STORAGE_KEY } from "../format.js";
+import { SETTINGS_STORAGE_KEY } from "../settings.js";
 import { click, input, memoryStorage, setup } from "../testUtils.js";
 
 describe("JoinScreen (U-1)", () => {
@@ -20,7 +21,7 @@ describe("JoinScreen (U-1)", () => {
     expect(create.disabled).toBe(false);
     click(create);
     expect(t.callbacks.onJoin).toHaveBeenCalledWith({ name: "Toast" });
-    expect(t.storage!.getItem(NAME_STORAGE_KEY)).toBe("Toast");
+    expect(JSON.parse(t.storage!.getItem(SETTINGS_STORAGE_KEY)!).name).toBe("Toast");
     // Buttons lock while waiting for the server.
     expect(create.disabled).toBe(true);
     click(create);

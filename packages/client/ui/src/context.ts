@@ -1,6 +1,7 @@
 /** Shared state + environment handed to every screen. The facade (ui.ts) keeps `state` up to date. */
-import type { ServerMsg, ServerMsgOf } from "@cb/shared";
+import type { RoomSettings, ServerMsg, ServerMsgOf } from "@cb/shared";
 import { modeDescription, modeName } from "./format.js";
+import { defaultSettings, saveSettings, type GraphicsSettings, type UserSettings } from "./settings.js";
 
 export interface JoinRequest {
   name: string;
@@ -12,6 +13,16 @@ export interface UICallbacks {
   onJoin(req: JoinRequest): void;
   onReady(ready: boolean): void;
   onVote(modeId: string): void;
+  /** U-7, host only: a room-settings change (only the changed field(s)). Send as `roomSettings`. */
+  onRoomSettings(partial: Partial<RoomSettings>): void;
+  /** U-7, host only: kick a player (after the inline confirm). Send as `kick`. */
+  onKick(playerId: string): void;
+  /** U-7, host only, when settings.hostCanStart: start now. Send as `start`. */
+  onStart(): void;
+  /** U-7: profile saved in the settings panel. skin is shared/skins.ts format. Send as `profile`. */
+  onProfile(profile: { name: string; skin: string }): void;
+  /** U-7: graphics settings changed (fires on every change, and is already persisted). */
+  onGraphics(graphics: GraphicsSettings): void;
 }
 
 /** A Screen is one full-screen layer. mount → update* → unmount, and may be mounted again later. */
@@ -65,9 +76,18 @@ export interface UIContext {
   modeName(id: string): string;
   /** Mode blurb: voteOptions.modes first, then MODE_INFO, else "". */
   modeDescription(id: string): string;
+  /** U-7 local settings (profile + graphics). Mutate, then call persist(). */
+  settings: UserSettings;
+  /** Save `settings` to storage (`cb.settings`). */
+  persist(): void;
 }
 
-export function createContext(callbacks: UICallbacks, env: UIEnv, state: UIState = initialState()): UIContext {
+export function createContext(
+  callbacks: UICallbacks,
+  env: UIEnv,
+  state: UIState = initialState(),
+  settings: UserSettings = defaultSettings(state.touch),
+): UIContext {
   const serverInfo = (id: string) => state.voteOptions?.modes?.find((m) => m.id === id);
   return {
     state,
@@ -79,6 +99,10 @@ export function createContext(callbacks: UICallbacks, env: UIEnv, state: UIState
       return serverInfo(id)?.name || modeName(id);
     },
     modeDescription: (id) => serverInfo(id)?.description || modeDescription(id),
+    settings,
+    persist() {
+      saveSettings(env.storage, this.settings);
+    },
   };
 }
 

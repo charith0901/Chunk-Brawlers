@@ -20,7 +20,7 @@ describe("runDemo", () => {
       seen.push(demo.ui.screen);
     }
     expect(seen).toEqual([
-      "join", "lobby", "lobby", "vote", "hud", "hud", "hud", "hud", "hud", "hud", "hud", "results", "matchEnd", "join",
+      "join", "lobby", "lobby", "lobby", "lobby", "vote", "vote", "hud", "hud", "hud", "hud", "hud", "hud", "hud", "results", "matchEnd", "join",
     ]);
     demo.stop();
     expect(root.children).toHaveLength(0);
@@ -88,6 +88,39 @@ describe("runDemo", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("shows the U-7 guest summary, host editor, settings panel and host-picks vote", () => {
+    const root = document.createElement("div");
+    document.body.append(root);
+    const demo = runDemo(root, { autoAdvance: false, stepMs: 3000, ui: { storage: null } });
+    const q = (sel: string) => root.querySelector<HTMLElement>(sel);
+    const goto = (name: string) => {
+      while (demo.stepNames[demo.step] !== name) demo.next();
+    };
+    goto("lobby (guest: settings summary)");
+    expect(q("[data-cb=settings-summary]")!.hidden).toBe(false);
+    expect(q("[data-cb=settings-summary]")!.textContent).toBe("5 rounds · Normal · Vote · 7 modes · 6/8");
+    expect(q("[data-cb=settings-editor]")!.hidden).toBe(true);
+
+    goto("lobby (host: settings editor)");
+    expect(q("[data-cb=settings-editor]")!.hidden).toBe(false);
+    q("[data-set=rounds] [data-value='3']")!.click();
+    expect(q("[data-cb=round]")!.textContent).toBe("Best of 3 rounds");
+    expect(root.querySelectorAll("[data-cb=kick]")).toHaveLength(5);
+    expect(q("[data-cb=start]")!.hidden).toBe(false);
+
+    goto("settings panel");
+    expect(q("[data-cb=settings]")).not.toBeNull();
+    expect(q("[data-cb=preview]")).not.toBeNull();
+
+    goto("vote (host picks)");
+    expect(q("[data-cb=settings]")).toBeNull();
+    expect(q("[data-cb=vote-note]")!.textContent).toBe("The host picks the next game");
+    expect((q("[data-mode=dig-down]") as HTMLButtonElement).disabled).toBe(true);
+    vi.advanceTimersByTime(1_000);
+    expect(q("[data-mode=king-of-the-hill]")!.classList.contains("cb-host-pick")).toBe(true);
+    demo.stop();
+  });
+
   it("echoes interactions like a fake server", () => {
     const root = document.createElement("div");
     const demo = runDemo(root, { autoAdvance: false, ui: { storage: null } });
@@ -101,9 +134,7 @@ describe("runDemo", () => {
     ready.click();
     expect(ready.getAttribute("aria-pressed")).toBe("true");
 
-    demo.next();
-    demo.next();
-    expect(demo.ui.screen).toBe("vote");
+    while (demo.ui.screen !== "vote") demo.next();
     root.querySelector<HTMLElement>("[data-mode=dig-down]")!.click();
     expect(root.querySelector("[data-mode=dig-down] [data-cb=votes]")!.textContent).toBe("1 vote");
     demo.stop();

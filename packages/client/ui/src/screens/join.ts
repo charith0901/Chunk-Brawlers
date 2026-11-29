@@ -2,7 +2,7 @@
 import type { ServerMsg } from "@cb/shared";
 import type { Screen, UIContext } from "../context.js";
 import { h, setText } from "../dom.js";
-import { NAME_MAX, NAME_STORAGE_KEY, cleanName, cleanRoomCode, inviteLink, roomCodeFromUrl } from "../format.js";
+import { NAME_MAX, cleanName, cleanRoomCode, inviteLink, roomCodeFromUrl } from "../format.js";
 
 export class JoinScreen implements Screen {
   private el?: HTMLElement;
@@ -19,12 +19,7 @@ export class JoinScreen implements Screen {
 
   mount(root: HTMLElement): void {
     const { env } = this.ctx;
-    let savedName = "";
-    try {
-      savedName = env.storage?.getItem(NAME_STORAGE_KEY) ?? "";
-    } catch {
-      /* storage blocked */
-    }
+    const savedName = this.ctx.settings.name;
     const urlCode = roomCodeFromUrl(env.href()) ?? this.ctx.state.roomCode;
     this.pending = false;
 
@@ -87,6 +82,13 @@ export class JoinScreen implements Screen {
     this.refresh();
   }
 
+  /** The profile panel saved a new name: mirror it into the form. */
+  setName(name: string): void {
+    if (!this.el) return;
+    this.nameInput.value = name;
+    this.refresh();
+  }
+
   private code(): string | undefined {
     return cleanRoomCode(this.codeInput.value);
   }
@@ -119,11 +121,8 @@ export class JoinScreen implements Screen {
       setText(this.errorEl, "Enter a room code to join.");
       return;
     }
-    try {
-      this.ctx.env.storage?.setItem(NAME_STORAGE_KEY, name);
-    } catch {
-      /* storage blocked */
-    }
+    this.ctx.settings.name = name;
+    this.ctx.persist();
     this.nameInput.value = name;
     setText(this.errorEl, "");
     setText(this.statusEl, roomCode ? `Joining ${roomCode}...` : "Creating room...");
