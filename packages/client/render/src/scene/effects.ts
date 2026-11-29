@@ -108,6 +108,8 @@ export class Effects {
 
   private time = 0;
   private seed = 1;
+  /** Linear block colours (island theme, R-6) for crumble cubes and break puffs. */
+  palette: Float32Array = BLOCK_LINEAR;
 
   constructor(atlas: THREE.Texture) {
     this.group.name = "effects";
@@ -150,6 +152,7 @@ export class Effects {
     this.crumbleGlass.ensure(nGlass);
     const om = this.crumbleOpaque.mesh, gm = this.crumbleGlass.mesh;
     let io = 0, ig = 0;
+    const pal = this.palette;
     for (const [k, b] of blocks) {
       const t = Math.min(1, (this.time - (this.crumbleSince.get(k) ?? this.time)) / CRUMBLE_MS);
       const ph = hash01(k) * 100;
@@ -167,7 +170,7 @@ export class Effects {
       tmpM.compose(tmpV, tmpQ, tmpS);
       const dark = 0.8 - 0.15 * t;
       const ty = b.type * 3;
-      tmpC.setRGB((BLOCK_LINEAR[ty] ?? 0) * dark, (BLOCK_LINEAR[ty + 1] ?? 0) * dark, (BLOCK_LINEAR[ty + 2] ?? 0) * dark);
+      tmpC.setRGB((pal[ty] ?? 0) * dark, (pal[ty + 1] ?? 0) * dark, (pal[ty + 2] ?? 0) * dark);
       if (b.type === BlockType.Glass) {
         gm.setMatrixAt(ig, tmpM);
         gm.setColorAt(ig++, tmpC);
@@ -193,7 +196,8 @@ export class Effects {
   /** Puff of block-coloured cubes when a block turns to Air. */
   breakPuff(x: number, y: number, z: number, type: BlockType): void {
     const ty = type * 3;
-    const r = BLOCK_LINEAR[ty] ?? 0.5, g = BLOCK_LINEAR[ty + 1] ?? 0.5, b = BLOCK_LINEAR[ty + 2] ?? 0.5;
+    const pal = this.palette;
+    const r = pal[ty] ?? 0.5, g = pal[ty + 1] ?? 0.5, b = pal[ty + 2] ?? 0.5;
     const n = 7;
     for (let i = 0; i < n; i++) {
       const k = 0.8 + this.rand() * 0.35;
@@ -221,6 +225,44 @@ export class Effects {
       this.spawn({
         x, y, z, vx: Math.cos(a) * 4, vy: (this.rand() - 0.3) * 4, vz: Math.sin(a) * 4,
         maxLife: 220, size: 0.12, gravity: 0, r: 1, g: 1, b: 0.85,
+      });
+    }
+  }
+
+  /** One soft trail puff (thrown player / thrown block). */
+  trailPuff(x: number, y: number, z: number, r = 1, g = 1, b = 1): void {
+    this.spawn({
+      x: x + (this.rand() - 0.5) * 0.3, y: y + (this.rand() - 0.5) * 0.3, z: z + (this.rand() - 0.5) * 0.3,
+      vx: 0, vy: 0.3, vz: 0, maxLife: 380, size: 0.22 + this.rand() * 0.1, gravity: 0, r, g, b,
+    });
+  }
+
+  /** Meteor impact (R-5): big flash + shockwave via the blast path, a dust ring, and island-coloured debris. */
+  meteorImpact(x: number, y: number, z: number, radius: number): void {
+    this.blasts.push({ x, y, z, radius: radius * 1.3, age: 0 });
+    const pal = this.palette;
+    for (let i = 0; i < 56; i++) {
+      const dir = tmpV.set(this.rand() - 0.5, 0.3 + this.rand() * 0.9, this.rand() - 0.5).normalize();
+      const sp = 7 + this.rand() * 12;
+      const ty = (i & 1 ? BlockType.Stone : BlockType.Dirt) * 3;
+      const k = 0.7 + this.rand() * 0.4;
+      const hot = i % 5 === 0;
+      this.spawn({
+        x, y, z, vx: dir.x * sp, vy: dir.y * sp + 3, vz: dir.z * sp,
+        maxLife: 900 + this.rand() * 700, size: 0.2 + this.rand() * 0.3, gravity: -24,
+        r: hot ? 1 : (pal[ty] ?? 0.4) * k, g: hot ? 0.55 : (pal[ty + 1] ?? 0.4) * k, b: hot ? 0.15 : (pal[ty + 2] ?? 0.4) * k,
+      });
+    }
+    // Dust ring rolling outward along the ground.
+    const n = 36;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + this.rand() * 0.1;
+      const sp = 5 + this.rand() * 3;
+      this.spawn({
+        x: x + Math.cos(a) * radius * 0.4, y: y + 0.2, z: z + Math.sin(a) * radius * 0.4,
+        vx: Math.cos(a) * sp, vy: 0.3 + this.rand() * 0.6, vz: Math.sin(a) * sp,
+        maxLife: 900 + this.rand() * 400, size: 0.45 + this.rand() * 0.3, gravity: 0.5,
+        r: 0.78, g: 0.72, b: 0.64,
       });
     }
   }

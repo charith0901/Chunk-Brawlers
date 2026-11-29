@@ -3,6 +3,7 @@
  */
 import * as THREE from "three";
 import { FALL_Y, createRng } from "@cb/shared";
+import type { ThemeSpec } from "../palette.js";
 
 export const SKY_TOP = 0x3f8cff;
 export const SKY_HORIZON = 0xc4e8ff;
@@ -77,6 +78,8 @@ export interface Environment {
   sun: THREE.DirectionalLight;
   /** Keep sky centred on the camera and shadows around `focus`. */
   update(dtMs: number, camera: THREE.Camera, focus: THREE.Vector3): void;
+  /** Island theme (R-6): sky gradient, fog, cloud-sea tint, lights. */
+  setTheme(spec: ThemeSpec): void;
   dispose(): void;
 }
 
@@ -195,6 +198,27 @@ export function createEnvironment(scene: THREE.Scene): Environment {
   return {
     group,
     sun,
+    setTheme(spec) {
+      const fog = scene.fog as THREE.Fog;
+      fog.color.setHex(spec.fog);
+      fog.near = spec.fogNear;
+      fog.far = spec.fogFar;
+      (scene.background as THREE.Color).setHex(spec.skyHorizon);
+      const su = skyMat.uniforms;
+      (su.top!.value as THREE.Color).setHex(spec.skyTop);
+      (su.horizon!.value as THREE.Color).setHex(spec.skyHorizon);
+      (su.bottom!.value as THREE.Color).setHex(spec.skyBottom);
+      const cu = seaMat.uniforms;
+      (cu.cloud!.value as THREE.Color).setHex(spec.cloud);
+      (cu.shade!.value as THREE.Color).setHex(spec.cloudShade);
+      (cu.horizon!.value as THREE.Color).setHex(spec.skyHorizon);
+      puffMat.color.setHex(spec.cloud);
+      hemi.color.setHex(spec.hemiSky);
+      hemi.groundColor.setHex(spec.hemiGround);
+      hemi.intensity = spec.hemiIntensity;
+      sun.color.setHex(spec.sun);
+      sun.intensity = spec.sunIntensity;
+    },
     update(dtMs, camera, focus) {
       time += dtMs / 1000;
       drift += dtMs / 1000;

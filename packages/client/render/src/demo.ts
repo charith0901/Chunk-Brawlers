@@ -3,13 +3,24 @@
  * fakeSnapshots brawlers running around, plus a "showcase" brawler on the bedrock pillar cycling
  * through every AnimState (and the ghost cube). Slow orbiting camera; no input needed.
  *
+ * Phase 4 (R-5…R-7) on top, all from mock data:
+ * - the island theme cycles grass → ice → candy → lava → junkyard (world reload each time);
+ * - mode visuals cycle ring (shrinking) → zone (owner switching, then contested) → goal portal → rising lava;
+ * - meteors fall continuously (hazardWarning, then hazardImpact at impactAt, digging a small crater);
+ * - the showcase brawler throws blocks (thrown/projectileEnd) and now and then a bot (thrown player trail).
+ *
  *   import { runRenderDemo } from "@cb/render";
  *   const demo = runRenderDemo(document.getElementById("app")!);
  *   // later: demo.dispose();
  */
-import { BlockType, SNAPSHOT_RATE, TICK_MS, type AnimState, type PlayerState, type ServerMsgOf } from "@cb/shared";
+import {
+  BlockType, CrackStage, PHYSICS, SNAPSHOT_RATE, TICK_MS,
+  type AnimState, type BlockDelta, type ModeVisuals, type PlayerState, type ServerMsgOf, type Vec3,
+} from "@cb/shared";
 import { fakeBlockDeltaStream, fakeSnapshots, makeSampleIsland } from "@cb/shared/mocks";
 import { createWorld } from "@cb/world";
+import { arcPosition } from "./modefx.js";
+import { ISLAND_THEMES } from "./palette.js";
 import { createRenderer, type GameRenderer } from "./scene/renderer.js";
 
 export interface RenderDemo {
@@ -19,8 +30,17 @@ export interface RenderDemo {
 
 const SHOWCASE: AnimState[] = ["idle", "run", "jump", "doubleJump", "fall", "punch", "grab", "carry", "throw", "pound", "dive", "stunned", "ghost"];
 const SHOWCASE_MS = 1600;
-/** Reload the island after this long so the demo never ends up as an empty sky. */
-const RESET_MS = 100_000;
+/** Each island theme shows for this long (the world reloads, so it never ends up as an empty sky). */
+const THEME_MS = 16_000;
+/** Each mode-visual scenario shows for this long. */
+const SCENE_MS = 8_000;
+const SCENES = ["ring", "zone", "goal", "lava"] as const;
+const METEOR_EVERY_MS = 1700;
+const METEOR_LEAD_MS = 2200;
+const THROW_EVERY_MS = 650;
+
+interface PendingImpact { id: number; pos: Vec3; radius: number; at: number }
+interface Flight { id: number; pos: Vec3; vel: Vec3; t: number }
 
 export function runRenderDemo(parent: HTMLElement): RenderDemo {
   const wrap = document.createElement("div");
@@ -31,22 +51,37 @@ export function runRenderDemo(parent: HTMLElement): RenderDemo {
     "position:absolute;left:8px;top:8px;padding:4px 8px;border-radius:6px;background:rgba(10,20,40,.45);" +
     "color:#fff;font:12px/1.4 system-ui,sans-serif;pointer-events:none;white-space:pre;";
 
-  const island = makeSampleIsland();
+  const baseIsland = makeSampleIsland();
+  let themeIdx = 0;
+  const islandFor = (i: number) => ({ ...baseIsland, theme: ISLAND_THEMES[i % ISLAND_THEMES.length]! });
+  let island = islandFor(themeIdx);
   const world = createWorld(island);
   const renderer = createRenderer(wrap, world, { camera: { distance: 26, followRate: 3 } });
+  renderer.setServerClockOffset(0); // the demo's "server" is Date.now()
   wrap.appendChild(hud);
-  const center = island.markers?.center ?? [12, 6, 12];
+  const center = baseIsland.markers?.center ?? [12, 6, 12];
+  const surfaceY = center[1];
   renderer.setFocus([center[0], center[1] - 1, center[2]]);
 
   let seed = 7;
+  let rng = 12345;
+  const rand = () => {
+    rng ^= rng << 13; rng ^= rng >>> 17; rng ^= rng << 5;
+    return (rng >>> 0) / 0x100000000;
+  };
   let deltas = fakeBlockDeltaStream(island, seed);
   const snaps = fakeSnapshots(4, [center[0], center[1], center[2]]);
   let latest: PlayerState[] = [];
-  let tickAcc = 0, snapAcc = 0, sinceReset = 0, showcaseT = 0, hudAcc = 0;
+  let tickAcc = 0, snapAcc = 0, sinceTheme = 0, showcaseT = 0, hudAcc = 0, sceneT = 0;
+  let meteorAcc = 0, throwAcc = 0, nextId = 1, throws = 0;
+  const impacts: PendingImpact[] = [];
+  const flights: Flight[] = [];
+  const arc: [number, number, number] = [0, 0, 0];
   let yaw = 0.6;
   let last = performance.now();
   let raf = 0;
   let lastShowcase: AnimState | null = null;
+  let sceneName: (typeof SCENES)[number] = "ring";
 
   const showcase = (): PlayerState => {
     const anim = SHOWCASE[Math.floor(showcaseT / SHOWCASE_MS) % SHOWCASE.length]!;
@@ -59,18 +94,114 @@ export function runRenderDemo(parent: HTMLElement): RenderDemo {
     };
   };
 
+  /** Mock ModeVisuals for the current scenario at time `t` (ms into it). */
+  const visualsFor = (name: (typeof SCENES)[number], t: number): ModeVisuals => {
+    const k = t / SCENE_MS;
+    const c: [number, number, number] = [center[0], surfaceY, center[2]];
+    switch (name) {
+      case "ring":
+        return { ring: { center: c, radius: 15 - 9 * k } };
+      case "zone": {
+        const phase = Math.floor(t / 1600) % 5; // free → p0 → p1 → contested → p2
+        const owners = [undefined, "p0", "p1", "p1", "p2"] as const;
+        const zone: NonNullable<ModeVisuals["zone"]> = { center: [center[0] - 4, surfaceY, center[2] + 3], radius: 3 };
+        const owner = owners[phase];
+        if (owner) zone.ownerId = owner;
+        if (phase === 3) zone.contested = true;
+        return { zone };
+      }
+      case "goal":
+        return { goal: { center: [center[0], surfaceY - 12, center[2]], radius: 2.5 } };
+      case "lava":
+        return { hazardLevel: { y: -14 + 13 * k, kind: "lava" } };
+    }
+  };
+
+  const reload = () => {
+    island = islandFor(++themeIdx);
+    world.loadIsland(island);
+    renderer.reloadWorld(island.theme);
+    deltas = fakeBlockDeltaStream(island, ++seed);
+  };
+
+  const crater = (pos: Vec3, radius: number) => {
+    const out: BlockDelta[] = [];
+    const r = Math.ceil(radius);
+    for (let y = -r; y <= 1; y++) for (let z = -r; z <= r; z++) for (let x = -r; x <= r; x++) {
+      if (x * x + y * y + z * z > radius * radius) continue;
+      const bx = Math.floor(pos[0]) + x, by = Math.floor(pos[1]) - 1 + y, bz = Math.floor(pos[2]) + z;
+      const t = world.getBlock(bx, by, bz);
+      if (t !== BlockType.Air && t !== BlockType.Bedrock) out.push([bx, by, bz, BlockType.Air, CrackStage.Solid]);
+    }
+    world.applyDeltas(out);
+  };
+
   const loop = (now: number) => {
     raf = requestAnimationFrame(loop);
     const dt = Math.min(100, now - last);
     last = now;
-    sinceReset += dt;
+    sinceTheme += dt;
     showcaseT += dt;
+    sceneT += dt;
 
-    if (sinceReset > RESET_MS) {
-      sinceReset = 0;
-      world.loadIsland(island);
-      renderer.reloadWorld();
-      deltas = fakeBlockDeltaStream(island, ++seed);
+    if (sinceTheme > THEME_MS) {
+      sinceTheme = 0;
+      reload();
+    }
+
+    // Mode visuals scenario (a real client passes modeHud.data.visuals, ~10 Hz is plenty).
+    if (sceneT > SCENE_MS * SCENES.length) sceneT = 0;
+    sceneName = SCENES[Math.floor(sceneT / SCENE_MS)] ?? "ring";
+    renderer.setModeVisuals(visualsFor(sceneName, sceneT % SCENE_MS));
+
+    // Meteors: warning now, impact at impactAt.
+    const serverNow = Date.now();
+    meteorAcc += dt;
+    if (meteorAcc >= METEOR_EVERY_MS) {
+      meteorAcc = 0;
+      const a = rand() * Math.PI * 2, d = rand() * 9;
+      const pos: Vec3 = [center[0] + Math.cos(a) * d, surfaceY, center[2] + Math.sin(a) * d];
+      const id = nextId++;
+      const radius = 1.5 + rand() * 1.5;
+      renderer.onEvent({ kind: "hazardWarning", id, hazard: "meteor", pos, radius, impactAt: serverNow + METEOR_LEAD_MS });
+      impacts.push({ id, pos, radius, at: serverNow + METEOR_LEAD_MS });
+    }
+    for (let i = impacts.length - 1; i >= 0; i--) {
+      const m = impacts[i]!;
+      if (serverNow < m.at) continue;
+      renderer.onEvent({ kind: "hazardImpact", id: m.id, hazard: "meteor", pos: m.pos, radius: m.radius });
+      crater(m.pos, Math.min(2, m.radius));
+      impacts.splice(i, 1);
+    }
+
+    // Thrown blocks from the showcase pillar (projectileEnd when the arc comes back down to the surface);
+    // every 4th throw is a bot instead (thrown player = trail only).
+    throwAcc += dt;
+    if (throwAcc >= THROW_EVERY_MS) {
+      throwAcc = 0;
+      throws++;
+      const a = rand() * Math.PI * 2, sp = 6 + rand() * 6;
+      const pos: Vec3 = [12.5, 7.6, 12.5];
+      const vel: Vec3 = [Math.cos(a) * sp, 7 + rand() * 5, Math.sin(a) * sp];
+      if (throws % 4 === 0) {
+        renderer.onEvent({ kind: "thrown", playerId: "showcase", targetId: `p${(throws / 4) % 4}`, pos, vel });
+      } else {
+        const id = nextId++;
+        const types = [BlockType.Dirt, BlockType.Stone, BlockType.Glass, BlockType.TNT];
+        renderer.onEvent({ kind: "thrown", playerId: "showcase", projectileId: id, blockType: types[throws % types.length]!, pos, vel });
+        flights.push({ id, pos, vel, t: 0 });
+      }
+    }
+    for (let i = flights.length - 1; i >= 0; i--) {
+      const f = flights[i]!;
+      f.t += dt / 1000;
+      arcPosition(arc, f.pos, f.vel, f.t, PHYSICS.gravity);
+      const descending = f.vel[1] + PHYSICS.gravity * f.t < 0;
+      const over = world.isSolid(Math.floor(arc[0]), Math.floor(arc[1]), Math.floor(arc[2]));
+      if ((descending && over) || f.t > 2.5) {
+        if (f.t <= 2.5) renderer.onEvent({ kind: "projectileEnd", projectileId: f.id, pos: [arc[0], arc[1], arc[2]] });
+        flights.splice(i, 1);
+      }
     }
 
     // Server ticks at 30 Hz: block deltas + simulated player motion.
@@ -109,7 +240,10 @@ export function runRenderDemo(parent: HTMLElement): RenderDemo {
     if (hudAcc > 250) {
       hudAcc = 0;
       const s = renderer.stats();
-      hud.textContent = `render demo\nchunks ${s.chunks}  crumbling ${s.crumbling}\nlast remesh ${s.lastRemeshMs.toFixed(2)} ms\ndraw calls ${s.drawCalls}`;
+      hud.textContent =
+        `render demo  theme ${s.theme}  mode visual ${sceneName}\n` +
+        `chunks ${s.chunks}  crumbling ${s.crumbling}  thrown ${s.projectiles}  meteors ${s.hazards}\n` +
+        `last remesh ${s.lastRemeshMs.toFixed(2)} ms  draw calls ${s.drawCalls}`;
     }
   };
   raf = requestAnimationFrame(loop);
