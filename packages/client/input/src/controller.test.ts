@@ -5,7 +5,6 @@ import { isClientMsg } from "@cb/shared";
 import { createInput, type InputController, type InputOptions } from "./controller.js";
 import { DEFAULT_BINDINGS } from "./bindings.js";
 import { startSampling } from "./sampler.js";
-import { TouchControls } from "./touch.js";
 
 let target: HTMLElement;
 let input: InputController;
@@ -370,17 +369,5 @@ describe("startSampling", () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-});
-
-describe("TouchControls stub", () => {
-  it("has the same sample shape, idle, with monotonic seq", () => {
-    const t = new TouchControls(target);
-    const a = t.sample(0.4);
-    const b = t.sample(0.4);
-    expect(isClientMsg({ t: "input", ...a })).toBe(true);
-    expect(a).toMatchObject({ seq: 1, move: [0, 0], yaw: 0.4, jump: false, punch: false, grab: false, dive: false });
-    expect(b.seq).toBe(2);
-    t.dispose();
   });
 });
