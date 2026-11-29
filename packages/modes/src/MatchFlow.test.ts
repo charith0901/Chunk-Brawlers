@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { MATCH, TICK_MS, type GameMode, type ModeContext, type ModeHudData, type ServerMsg, type ServerMsgOf } from "@cb/shared";
+import { BlockType, MATCH, TICK_MS, type GameMode, type ModeContext, type ModeHudData, type ModeSimEvent, type ServerMsg, type ServerMsgOf } from "@cb/shared";
+import { createBridgeRush } from "./modes/bridgeRush.js";
+import { createBuilderPanic } from "./modes/builderPanic.js";
+import { createHotPotato } from "./modes/hotPotato.js";
 import { makeSampleIsland } from "@cb/shared/mocks";
 import { DEFAULT_COUNTDOWN_MS, MatchFlow } from "./MatchFlow.js";
 import { createDigDown } from "./modes/digDown.js";
@@ -169,10 +172,18 @@ describe("M-1 MatchFlow: full match", () => {
 });
 
 describe("M-1 MatchFlow: voting", () => {
-  it("the default registry has the 4 modes; a vote offers 3 random distinct ones and loads the winner's island", () => {
-    expect(Object.keys(MODE_REGISTRY).sort()).toEqual(["dig-down", "king-of-the-hill", LBS_ID, "meteor-shower"]);
+  it("the default registry has the 7 modes; a vote offers 3 random distinct ones and loads the winner's island", () => {
+    expect(Object.keys(MODE_REGISTRY).sort()).toEqual([
+      "bridge-rush",
+      "builder-panic",
+      "dig-down",
+      "hot-potato",
+      "king-of-the-hill",
+      LBS_ID,
+      "meteor-shower",
+    ]);
     const seen = new Set<string>();
-    for (let seed = 1; seed <= 12; seed++) {
+    for (let seed = 1; seed <= 20; seed++) {
       const h = harness(["p1", "p2"], { seed });
       h.flow.start();
       h.flush();
@@ -188,7 +199,7 @@ describe("M-1 MatchFlow: voting", () => {
       expect(h.msgs("roundStart")[0]).toMatchObject({ modeId: chosen.id, modeName: chosen.name, islandId: chosen.island().id });
       expect(h.host.loads.at(-1)).toBe(chosen.island().id);
     }
-    expect(seen.size).toBe(4);
+    expect(seen.size).toBe(7);
   });
 
   it("breaks ties with the seeded RNG (deterministic per seed, varies across seeds)", () => {
@@ -425,5 +436,96 @@ describe("M-3/M-4/M-5 through MatchFlow", () => {
     h.until("results");
     expect(h.msgs("roundEnd")[0]).toMatchObject({ placements: ["p2", "p1"], points: { p2: 10, p1: 7 } });
     expect((h.msgs("modeHud").at(-1)!.data as ModeHudData).visuals?.goal).toEqual({ center: [12, -3, 12], radius: 3.5 });
+  });
+});
+
+describe("Batch 2: mode powers and simEvent through MatchFlow", () => {
+  type Seen = { ctx?: ModeContext; events: ModeSimEvent[] };
+  function powered(seen: Seen): () => GameMode {
+    return () => ({
+      ...scripted("p", () => ["p1", "p2"], 1_000)(),
+      setup: (ctx: ModeContext) => {
+        seen.ctx = ctx;
+        ctx.setCatchable?.([BlockType.TNT]);
+        ctx.setInventory?.("p1", 12);
+        ctx.giveBlock?.("p2", BlockType.TNT);
+      },
+      onSimEvent: (_ctx: ModeContext, ev: ModeSimEvent) => void seen.events.push(ev),
+    });
+  }
+  function run(powers: boolean) {
+    const host = new FakeMatchHost({ powers });
+    host.loadIsland(lobbyIsland);
+    host.addPlayer("p1");
+    host.addPlayer("p2");
+    const seen: Seen = { events: [] };
+    const flow = new MatchFlow({ host, seed: 1, clock: () => 0, lobbyIsland, registry: buildRegistry([powered(seen)]), roundsPerMatch: 1 });
+    const tickUntil = (phase: string) => {
+      for (let i = 0; i < 10_000 && flow.phase !== phase; i++) flow.tick(TICK_MS);
+      expect(flow.phase).toBe(phase);
+    };
+    flow.start();
+    return { host, flow, seen, tickUntil };
+  }
+  const ev: ModeSimEvent = { kind: "punchHit", attackerId: "p1", victimId: "p2" };
+  const POWERS = ["blast", "giveBlock", "clearHolding", "setInventory", "getInventory", "setCatchable"] as const;
+
+  it("exposes exactly the host's powers; simEvent reaches the mode only during the round", () => {
+    const { host, flow, seen, tickUntil } = run(true);
+    flow.simEvent(ev); // voting: dropped
+    tickUntil("countdown");
+    const ctx = seen.ctx!;
+    for (const k of POWERS) expect(typeof ctx[k]).toBe("function");
+    expect(host.powers!.catchable).toEqual([BlockType.TNT]);
+    expect(ctx.getInventory!("p1")).toBe(12);
+    expect(host.players.get("p2")!.holding).toEqual({ kind: "block", blockType: BlockType.TNT });
+    flow.simEvent(ev); // countdown: dropped
+    tickUntil("round");
+    ctx.blast!([1, 2, 3], 4, { byId: "p1" });
+    expect(host.powers!.blasts).toEqual([{ pos: [1, 2, 3], radius: 4, opts: { byId: "p1" } }]);
+    flow.simEvent(ev);
+    expect(seen.events).toEqual([ev]);
+    tickUntil("results");
+    flow.simEvent(ev);
+    expect(seen.events).toHaveLength(1);
+  });
+
+  it("round end resets catchable types, inventories and holdings; powers are dead after the round", () => {
+    const { host, seen, tickUntil } = run(true);
+    tickUntil("results");
+    expect(host.powers!.catchable).toEqual([]);
+    expect(host.powers!.getInventory("p1")).toBe(0);
+    expect(host.powers!.getInventory("p2")).toBe(0);
+    expect(host.players.get("p2")!.holding).toEqual({ kind: "none" });
+    const n = host.powers!.calls.length;
+    seen.ctx!.blast!([0, 0, 0], 3);
+    seen.ctx!.giveBlock!("p1", BlockType.TNT);
+    seen.ctx!.setCatchable!([BlockType.TNT]);
+    expect(host.powers!.calls).toHaveLength(n);
+  });
+
+  it("aborting a round resets them too", () => {
+    const { host, flow, tickUntil } = run(true);
+    tickUntil("round");
+    flow.abort();
+    expect(host.powers!.catchable).toEqual([]);
+    expect(host.powers!.getInventory("p1")).toBe(0);
+  });
+
+  it("a host without powers gives a ModeContext without them (modes degrade)", () => {
+    const { seen, tickUntil } = run(false);
+    tickUntil("round");
+    for (const k of POWERS) expect(seen.ctx![k]).toBeUndefined();
+    tickUntil("results");
+  });
+
+  it("each new mode plays a round through MatchFlow on the fake host", () => {
+    for (const make of [() => createHotPotato({ durationMs: 8_000 }), () => createBridgeRush({ durationMs: 8_000 }), () => createBuilderPanic({ durationMs: 8_000 })]) {
+      const h = harness(["p1", "p2", "p3"], { registry: buildRegistry([make]), roundsPerMatch: 1 });
+      h.flow.start();
+      h.until("results");
+      expect(h.msgs("roundEnd")[0]!.placements.sort()).toEqual(["p1", "p2", "p3"]);
+      expect(h.msgs("modeHud").length).toBeGreaterThan(0);
+    }
   });
 });

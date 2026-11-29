@@ -27,10 +27,18 @@ class SimModeContext extends FakeModeContext {
   }
 }
 
-function harness(mode: GameMode) {
-  const ctx = new SimModeContext(mode.island());
+function harness(mode: GameMode, powers = false) {
+  const ctx = new SimModeContext(mode.island(), 1, { powers });
   const sim = createSim(ctx.world);
   ctx.sim = sim;
+  const blasts: number[] = [];
+  if (powers) {
+    // What the server's blast does: the sim's explosion knockback without block damage.
+    ctx.blast = (pos, radius, opts) => {
+      blasts.push(ctx.elapsed);
+      sim.applyExplosion({ pos, radius, cause: opts?.byId ? { kind: "explosion", sourcePlayerId: opts.byId } : { kind: "mode" } });
+    };
+  }
   const add = (id: string, pos: [number, number, number]) => {
     ctx.players.set(id, sim.addPlayer(id, pos));
     sim.applyInput(id, emptyInput());
@@ -49,7 +57,7 @@ function harness(mode: GameMode) {
     }
     return mode.isFinished(ctx);
   };
-  return { ctx, sim, add, step, explosions };
+  return { ctx, sim, add, step, explosions, blasts };
 }
 
 /** A digging bot: jump when grounded, ground-pound on the way down, drift back over (x, z). */
@@ -141,9 +149,12 @@ describe("M-3 King of the Hill with the gameplay Sim", () => {
 });
 
 describe("M-4 Meteor Shower with the gameplay Sim", () => {
-  it("a meteor's core blasts a nearby player back and the crater drops the one under it", () => {
+  it.each([
+    ["the TNT core (no blast power)", false],
+    ["ctx.blast (M-7)", true],
+  ])("a meteor blasts a nearby player back and the crater drops the one under it: %s", (_label, powers) => {
     const mode = createMeteorShower({ targetPlayerChance: 1, firstMeteorMs: 300 });
-    const h = harness(mode);
+    const h = harness(mode, powers);
     const [cx, cz] = EMBER_CENTER;
     h.add("target", [cx + 0.5, 4, cz + 0.5]);
     mode.setup(h.ctx);
@@ -153,7 +164,8 @@ describe("M-4 Meteor Shower with the gameplay Sim", () => {
     while (!h.ctx.events.some((e) => e.kind === "hazardImpact")) h.step();
     const x0 = h.sim.getState("near").pos[0];
     for (let i = 0; i < 1_000 / TICK_MS; i++) h.step();
-    expect(h.explosions).toHaveLength(1);
+    expect(h.explosions).toHaveLength(powers ? 0 : 1);
+    expect(h.blasts).toHaveLength(powers ? 1 : 0);
     expect(h.sim.getState("near").pos[0] - x0).toBeGreaterThan(1); // pushed away from the impact
     expect(h.sim.getState("near").knockback).toBeGreaterThan(0);
     for (let i = 0; i < 3_000 / TICK_MS && h.ctx.eliminated.length === 0; i++) h.step();

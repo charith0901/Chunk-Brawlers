@@ -5,6 +5,9 @@ import { makeEmberFlatsIsland, EMBER_RADIUS, EMBER_TOP_Y } from "./islands/ember
 import { HILL_PEAK, makeHillIsland } from "./islands/hill.js";
 import { CAKE_LAYERS, DIG_GOAL, makeLayerCakeIsland } from "./islands/layerCake.js";
 import { validateIsland } from "./islands/validate.js";
+import { POTATO_CENTER, POTATO_TOP_Y, makePotatoPitIsland } from "./islands/potatoPit.js";
+import { BRIDGE_FLAGS, BRIDGE_TOP_Y, BRIDGE_X0, BRIDGE_X1, makeLongBridgeIsland } from "./islands/longBridge.js";
+import { MAGMA_CENTER, MAGMA_TOP_Y, makeMagmaShelfIsland } from "./islands/magmaShelf.js";
 import { MODE_REGISTRY } from "./registry.js";
 
 const THEMES = ["grass", "ice", "candy", "lava", "junkyard"];
@@ -81,6 +84,51 @@ describe("islands: shapes", () => {
         expect(t).toBe(EMBER_TOP_Y);
       }
     expect(cols).toBeGreaterThan(Math.PI * (EMBER_RADIUS - 1) ** 2);
+  });
+
+  it("Potato Pit: compact, junkyard, mostly Stone, ≥ 4 layers in the middle", () => {
+    const isl = makePotatoPitIsland();
+    expect(isl.theme).toBe("junkyard");
+    expect(isl.size[0]).toBeLessThanOrEqual(24);
+    const c = counts(isl);
+    const solid = [...c].filter(([t]) => t !== BlockType.Air).reduce((a, [, n]) => a + n, 0);
+    expect((c.get(BlockType.Stone) ?? 0) / solid).toBeGreaterThan(0.85);
+    expect(topY(isl, POTATO_CENTER[0] + 2, POTATO_CENTER[1])).toBe(POTATO_TOP_Y);
+    const blocks = decodeIslandRle(isl);
+    for (let y = 0; y <= POTATO_TOP_Y; y++) expect(blocks[islandIndex(isl, POTATO_CENTER[0] + 2, y, POTATO_CENTER[1])]).not.toBe(BlockType.Air);
+  });
+
+  it("Long Bridge: two Stone bases with flags, a narrow 48-block Dirt/Glass bridge", () => {
+    const isl = makeLongBridgeIsland();
+    expect(isl.theme).toBe("ice");
+    expect(BRIDGE_X1 - BRIDGE_X0).toBe(48);
+    expect(isl.markers?.flag0).toEqual([...BRIDGE_FLAGS[0]!]);
+    expect(isl.markers?.flag1).toEqual([...BRIDGE_FLAGS[1]!]);
+    const blocks = decodeIslandRle(isl);
+    const at = (x: number, y: number, z: number) => blocks[islandIndex(isl, x, y, z)] as BlockType;
+    for (const f of BRIDGE_FLAGS) expect(at(Math.floor(f[0]), BRIDGE_TOP_Y, Math.floor(f[2]))).toBe(BlockType.Stone);
+    for (let x = BRIDGE_X0; x < BRIDGE_X1; x++) {
+      let width = 0;
+      for (let z = 0; z < isl.size[2]; z++) {
+        const t = at(x, BRIDGE_TOP_Y, z);
+        if (t !== BlockType.Air) {
+          width++;
+          expect([BlockType.Dirt, BlockType.Glass]).toContain(t);
+        }
+      }
+      expect(width).toBeGreaterThanOrEqual(3);
+      expect(width).toBeLessThanOrEqual(5);
+    }
+    // Spawns split evenly between the bases.
+    expect(isl.spawns.filter((s) => s[0] < BRIDGE_X0).length).toBe(isl.spawns.length / 2);
+  });
+
+  it("Magma Shelf: wide, low, lava", () => {
+    const isl = makeMagmaShelfIsland();
+    expect(isl.theme).toBe("lava");
+    expect(isl.size[0]).toBeGreaterThanOrEqual(36);
+    expect(isl.size[1]).toBeLessThanOrEqual(4);
+    expect(topY(isl, MAGMA_CENTER[0], MAGMA_CENTER[1])).toBe(MAGMA_TOP_Y);
   });
 
   it("Layer Cake: ≥ 8 deep, Dirt/Stone/Glass, no Bedrock, solid over the goal, goal below inside the footprint", () => {

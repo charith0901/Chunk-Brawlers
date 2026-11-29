@@ -14,15 +14,24 @@
  * in order with the other outputs. Time base: modes only know ModeContext.now (flow time), so a
  * mode gives `hazardWarning.impactAt` in ModeContext.now ms and MatchFlow converts it to server
  * epoch ms with its clock (impactAt + clock() - now) before it goes on the wire.
+ *
+ * Batch 2 mode powers: each optional MatchHost power (blast, giveBlock, clearHolding,
+ * setInventory, getInventory, setCatchable) the host has shows up on the round's ModeContext
+ * (calls are dropped once the round is over). The server forwards gameplay events with
+ * `flow.simEvent(ev)`; during a round they reach the mode's onSimEvent. When a round ends or is
+ * aborted MatchFlow resets per-round sim state: setCatchable([]), then setInventory(id, 0) and
+ * clearHolding(id) for every present participant.
  */
 import {
   MATCH,
   createRng,
+  type BlockType,
   type GameEvent,
   type GameMode,
   type IslandJson,
   type MatchPhase,
   type ModeContext,
+  type ModeSimEvent,
   type PlayerState,
   type Vec3,
 } from "@cb/shared";
@@ -45,12 +54,57 @@ class RoundContext implements ModeContext {
   readonly eliminated = new Set<string>();
   pendingHud: Record<string, unknown> | null = null;
 
+  blast?: ModeContext["blast"];
+  giveBlock?: ModeContext["giveBlock"];
+  clearHolding?: ModeContext["clearHolding"];
+  setInventory?: ModeContext["setInventory"];
+  getInventory?: ModeContext["getInventory"];
+  setCatchable?: ModeContext["setCatchable"];
+
   constructor(
     private readonly flow: MatchFlow,
     private readonly host: MatchHost,
     private readonly isParticipant: (id: string) => boolean,
     readonly rng: () => number,
-  ) {}
+  ) {
+    // Expose only the powers the host has; each one is a no-op once the round is over.
+    if (host.blast) {
+      const f = host.blast.bind(host);
+      this.blast = (pos, radius, opts) => {
+        if (this.active) f([pos[0], pos[1], pos[2]], radius, opts);
+      };
+    }
+    if (host.giveBlock) {
+      const f = host.giveBlock.bind(host);
+      this.giveBlock = (id: string, t: BlockType) => {
+        if (this.active && host.players.has(id)) f(id, t);
+      };
+    }
+    if (host.clearHolding) {
+      const f = host.clearHolding.bind(host);
+      this.clearHolding = (id: string) => {
+        if (this.active && host.players.has(id)) f(id);
+      };
+    }
+    if (host.setInventory) {
+      const f = host.setInventory.bind(host);
+      this.setInventory = (id: string, count: number, t?: BlockType) => {
+        if (!this.active || !host.players.has(id)) return;
+        if (t === undefined) f(id, count);
+        else f(id, count, t);
+      };
+    }
+    if (host.getInventory) {
+      const f = host.getInventory.bind(host);
+      this.getInventory = (id: string) => (host.players.has(id) ? f(id) : 0);
+    }
+    if (host.setCatchable) {
+      const f = host.setCatchable.bind(host);
+      this.setCatchable = (types: readonly BlockType[]) => {
+        if (this.active) f([...types]);
+      };
+    }
+  }
 
   get world() {
     return this.host.world;
@@ -262,6 +316,14 @@ export class MatchFlow {
     this.host.spawnPlayer(playerId, this.nextSpawn());
   }
 
+  /**
+   * A gameplay event for the mode (caught, projectileEnd, placed, punchHit), in sim order.
+   * Forwarded to the active mode's onSimEvent during a round; ignored in every other phase.
+   */
+  simEvent(ev: ModeSimEvent): void {
+    if (this._phase === "round" && this.mode && this.ctx?.active) this.mode.onSimEvent?.(this.ctx, ev);
+  }
+
   /** Abort whatever is running and go back to the lobby island (e.g. host cancelled). */
   abort(): void {
     if (this._phase !== "lobby") this.resetToLobby(true);
@@ -435,6 +497,7 @@ export class MatchFlow {
       }
     }
     ctx.active = false;
+    this.resetRoundPowers();
     this.lastPlacements = placements;
     this.lastRoundPoints = roundPoints;
     this._phase = "results";
@@ -450,7 +513,22 @@ export class MatchFlow {
     this.lobbyChanged();
   }
 
+  /** Undo per-round sim state the mode may have set through its powers. */
+  private resetRoundPowers(): void {
+    const h = this.host;
+    h.setCatchable?.([]);
+    for (const id of this.participants) {
+      if (!h.players.has(id)) continue;
+      h.setInventory?.(id, 0);
+      h.clearHolding?.(id);
+    }
+  }
+
   private resetToLobby(reload: boolean): void {
+    if (this.ctx?.active) {
+      this.ctx.active = false;
+      this.resetRoundPowers();
+    }
     if (this.ctx) this.ctx.active = false;
     this.mode = null;
     this.ctx = null;

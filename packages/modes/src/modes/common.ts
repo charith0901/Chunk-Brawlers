@@ -127,6 +127,18 @@ export class EliminationLog {
   }
 }
 
+/** Copy of `o` without its undefined values (so option spreads keep the defaults). */
+export function stripUndefined<T extends object>(o: T): Partial<T> {
+  const out: Partial<T> = {};
+  for (const [k, v] of Object.entries(o)) if (v !== undefined) (out as Record<string, unknown>)[k] = v;
+  return out;
+}
+
+/** Horizontal (x/z) distance. */
+export function distXZ(a: readonly number[], b: readonly number[]): number {
+  return Math.hypot(a[0]! - b[0]!, a[2]! - b[2]!);
+}
+
 /** Shallow structural equality for HUD payloads (numbers, strings, arrays, plain objects). */
 export function sameJson(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);

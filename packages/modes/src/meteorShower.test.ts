@@ -7,9 +7,9 @@ import { FakeModeContext } from "./testing.js";
 type Warning = Extract<GameEvent, { kind: "hazardWarning" }>;
 type Impact = Extract<GameEvent, { kind: "hazardImpact" }>;
 
-function start(n: number, opts: MeteorShowerOptions = {}, seed = 1): { ctx: FakeModeContext; mode: MeteorShower } {
+function start(n: number, opts: MeteorShowerOptions = {}, seed = 1, powers = true): { ctx: FakeModeContext; mode: MeteorShower } {
   const mode = createMeteorShower(opts);
-  const ctx = new FakeModeContext(mode.island(), seed);
+  const ctx = new FakeModeContext(mode.island(), seed, { powers });
   for (let i = 1; i <= n; i++) ctx.addPlayer(`p${i}`, mode.island().spawns[i - 1]!);
   mode.setup(ctx);
   return { ctx, mode };
@@ -89,15 +89,30 @@ describe("M-4 Meteor Shower: telegraphed meteors", () => {
 
 describe("M-4 Meteor Shower: impacts", () => {
   /** One player standing still, every meteor aimed at them: the first lands where they stand. */
-  function aimed(opts: MeteorShowerOptions = {}) {
-    const { ctx, mode } = start(1, { targetPlayerChance: 1, firstMeteorMs: 500, ...opts });
+  function aimed(opts: MeteorShowerOptions = {}, powers = true) {
+    const { ctx, mode } = start(1, { targetPlayerChance: 1, firstMeteorMs: 500, ...opts }, 1, powers);
     const p = ctx.players.get("p1")!;
     p.pos = [EMBER_CENTER[0] + 0.5, 4, EMBER_CENTER[1] + 0.5];
     return { ctx, mode };
   }
 
-  it("carves a crater in the radius, cracks the rim, and lights a TNT core that explodes as the crater opens", () => {
+  it("M-7: with ctx.blast the impact blasts the impact point on the impact tick, and no TNT appears", () => {
     const { ctx, mode } = aimed();
+    const { explosions } = run(ctx, mode, 4_000);
+    const im = ctx.events.find((e): e is Impact => e.kind === "hazardImpact")!;
+    expect(im).toBeDefined();
+    const blasts = ctx.powers!.blasts;
+    expect(blasts.length).toBeGreaterThanOrEqual(1);
+    expect(blasts[0]!.pos).toEqual(im.pos);
+    expect(blasts[0]!.radius).toBeCloseTo(im.radius + 1.5, 5);
+    expect(explosions).toHaveLength(0);
+    for (let y = 0; y < 4; y++) for (let z = 0; z < 36; z++) for (let x = 0; x < 36; x++) expect(ctx.world.getBlock(x, y, z)).not.toBe(BlockType.TNT);
+    // The crater still opens.
+    for (let y = 0; y <= 3; y++) expect(ctx.world.getBlock(18, y, 18)).toBe(BlockType.Air);
+  });
+
+  it("fallback without blast: carves a crater in the radius, cracks the rim, and lights a TNT core that explodes as the crater opens", () => {
+    const { ctx, mode } = aimed({}, false);
     const r1 = run(ctx, mode, 500 + TICK_MS);
     const w = ctx.events[0] as Warning;
     expect(w.kind).toBe("hazardWarning");
@@ -131,8 +146,11 @@ describe("M-4 Meteor Shower: impacts", () => {
   });
 
   it("knockback: false leaves out the TNT core", () => {
-    const { ctx, mode } = aimed({ knockback: false });
+    const { ctx, mode } = aimed({ knockback: false }, false);
     const { explosions } = run(ctx, mode, 4_000);
+    const withPowers = aimed({ knockback: false });
+    run(withPowers.ctx, withPowers.mode, 4_000);
+    expect(withPowers.ctx.powers!.blasts).toHaveLength(0);
     expect(ctx.events.some((e) => e.kind === "hazardImpact")).toBe(true);
     expect(explosions).toHaveLength(0);
     for (let y = 0; y < 7; y++) for (let z = 0; z < 36; z++) for (let x = 0; x < 36; x++) expect(ctx.world.getBlock(x, y, z)).not.toBe(BlockType.TNT);

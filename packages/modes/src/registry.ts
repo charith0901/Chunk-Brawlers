@@ -4,19 +4,24 @@
  * name and description come from the mode itself, and MatchFlow offers it in votes.
  */
 import type { GameMode, GameModeFactory, ModeInfo } from "@cb/shared";
+import { bridgeRush } from "./modes/bridgeRush.js";
+import { builderPanic } from "./modes/builderPanic.js";
 import { digDown } from "./modes/digDown.js";
+import { hotPotato } from "./modes/hotPotato.js";
 import { kingOfTheHill } from "./modes/kingOfTheHill.js";
 import { lastBlockStanding } from "./modes/lastBlockStanding.js";
 import { meteorShower } from "./modes/meteorShower.js";
 
-// Order only affects which modes a given seed offers. Keep it: packages/server's matchLoop test
-// (seed 5) votes for the first option and expects Last Block Standing's fall-eliminates rules
-// (see docs/requests/2026-11-29-modes-to-netcode-pin-test-registry.md).
+// Order only affects which modes a given seed offers (the server's matchLoop test pins its own
+// registry, so the order here is free).
 const MODE_FACTORIES: readonly GameModeFactory[] = [
   meteorShower,
   lastBlockStanding,
   kingOfTheHill,
   digDown,
+  hotPotato,
+  bridgeRush,
+  builderPanic,
 ];
 
 /** Build an id → factory map, checking ids are unique. */
