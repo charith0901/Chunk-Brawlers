@@ -4,7 +4,8 @@
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { matchMaker } from "@colyseus/core";
-import { BlockType, CRUMBLE_MS, SNAPSHOT_RATE, emptyInput } from "@cb/shared";
+import { BlockType, CRUMBLE_MS, SNAPSHOT_RATE,
+  TICK_RATE, emptyInput } from "@cb/shared";
 import { makeSampleIsland } from "@cb/shared/mocks";
 import type { BrawlRoom } from "./BrawlRoom.js";
 import { isValidRoomCode } from "./roomCode.js";
@@ -129,7 +130,7 @@ describe("BrawlRoom over sockets", () => {
     await a.waitFor(() => a.of("snapshot").length > snaps + 2);
   });
 
-  it(`snapshot rate stays within ±10% of ${SNAPSHOT_RATE} Hz over 2 s, with per-client ackSeq`, async () => {
+  it(`snapshot rate is ${SNAPSHOT_RATE} per ${TICK_RATE} ticks (wall clock within -40%/+25%) over 2 s, with per-client ackSeq`, async () => {
     const a = await host("A");
     const b = await guest(a.of("welcome")[0]!.roomCode, "B");
     await a.waitFor(() => a.of("snapshot").length > 0);
@@ -145,8 +146,14 @@ describe("BrawlRoom over sockets", () => {
       const n = a.received.slice(from).filter((r) => r.msg.t === "snapshot" && r.at <= end).length;
       const hz = n / ((end - start) / 1000);
       console.info(`[netcode] measured snapshot rate: ${hz.toFixed(2)} Hz (${n} in ${(end - start).toFixed(0)} ms)`);
-      expect(hz).toBeGreaterThanOrEqual(SNAPSHOT_RATE * 0.9);
-      expect(hz).toBeLessThanOrEqual(SNAPSHOT_RATE * 1.1);
+      // Exact, load-independent check: snapshots per server tick (20 per 30 ticks).
+      const window = a.received.slice(from).filter((r) => r.msg.t === "snapshot").map((r) => (r.msg as { tick: number }).tick);
+      const ticks = window.at(-1)! - window[0]!;
+      const perTick = (window.length - 1) / ticks;
+      expect(perTick).toBeCloseTo(SNAPSHOT_RATE / TICK_RATE, 1);
+      // Wall-clock rate: loose bound, because the whole suite shares the CPU (was flaky at ±10%).
+      expect(hz).toBeGreaterThanOrEqual(SNAPSHOT_RATE * 0.6);
+      expect(hz).toBeLessThanOrEqual(SNAPSHOT_RATE * 1.25);
     } finally {
       clearInterval(timer);
     }

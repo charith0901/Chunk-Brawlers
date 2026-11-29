@@ -164,6 +164,24 @@ export class Match {
       setStatus: (id, status: PlayerStatus) => {
         if (this.sim.hasPlayer(id)) this.sim.getState(id).status = status;
       },
+      // Phase 4 batch 2 mode powers, on top of the authoritative Sim.
+      blast: (pos, radius, o) => {
+        const opts: { power?: number; byId?: string } = {};
+        if (o?.power !== undefined) opts.power = o.power;
+        if (o?.byId !== undefined) opts.byId = o.byId;
+        for (const ev of this.sim.blast(pos, radius, opts)) this.onSimEvent(ev);
+      },
+      giveBlock: (id, t) => {
+        if (this.sim.hasPlayer(id)) this.sim.giveBlock(id, t);
+      },
+      clearHolding: (id) => {
+        if (this.sim.hasPlayer(id)) this.sim.clearHolding(id);
+      },
+      setInventory: (id, n, t) => {
+        if (this.sim.hasPlayer(id)) this.sim.setInventory(id, n, t);
+      },
+      getInventory: (id) => (this.sim.hasPlayer(id) ? this.sim.getInventory(id) : 0),
+      setCatchable: (types) => this.sim.setCatchable(types),
     };
     this.flow = new MatchFlow({ ...opts.flow, host, seed: opts.seed ?? 1, clock: this.clock, lobbyIsland: opts.island });
   }
@@ -330,6 +348,7 @@ export class Match {
       punch: frame.punch,
       grab: frame.grab,
       dive: frame.dive,
+      place: frame.place === true,
     });
     while (p.inputs.length > MAX_INPUT_QUEUE) {
       p.inputs.shift();
@@ -413,6 +432,7 @@ export class Match {
     switch (ev.kind) {
       case "punchHit":
         event = { kind: "punchHit", attackerId: ev.attackerId, victimId: ev.targetId };
+        this.flow.simEvent({ kind: "punchHit", attackerId: ev.attackerId, victimId: ev.targetId });
         break;
       case "thrown": {
         const e: Extract<GameEvent, { kind: "thrown" }> = { kind: "thrown", playerId: ev.playerId, pos: [...ev.pos], vel: [...ev.vel] };
@@ -426,6 +446,13 @@ export class Match {
       }
       case "projectileEnd":
         event = { kind: "projectileEnd", projectileId: ev.projectileId, pos: [...ev.pos] };
+        if (!ev.caught) this.flow.simEvent({ kind: "projectileEnd", throwerId: ev.throwerId, blockType: ev.blockType, pos: [...ev.pos] });
+        break;
+      case "caught":
+        this.flow.simEvent({ kind: "caught", playerId: ev.playerId, throwerId: ev.throwerId, blockType: ev.blockType });
+        break;
+      case "placed":
+        this.flow.simEvent({ kind: "placed", playerId: ev.playerId, pos: [...ev.pos], blockType: ev.blockType });
         break;
       case "fell": {
         const ko: Extract<GameEvent, { kind: "knockout" }> = { kind: "knockout", victimId: ev.playerId, cause: ev.cause };

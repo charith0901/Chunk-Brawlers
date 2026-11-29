@@ -6,7 +6,7 @@ import { FALL_Y, emptyInput, isWireSnapshot, unpackSnapshot, type ServerMsg, typ
 import { makeSampleIsland } from "@cb/shared/mocks";
 import { initPhysics } from "@cb/gameplay";
 import { VoxelWorld } from "@cb/world";
-import { LBS_ID, digDown, kingOfTheHill, lastBlockStanding, meteorShower } from "@cb/modes";
+import { LBS_ID, bridgeRush, builderPanic, digDown, hotPotato, kingOfTheHill, lastBlockStanding, meteorShower } from "@cb/modes";
 import type { GameModeFactory } from "@cb/shared";
 import { Match } from "./Match.js";
 
@@ -144,6 +144,18 @@ describe("Match running gameplay + MatchFlow", () => {
         expect(events).toContain("hazardImpact");
       }],
       ["dig-down", digDown, (hud) => expect(hud.some((d) => (d.visuals as { goal?: unknown } | undefined)?.goal)).toBe(true)],
+      ["hot-potato", hotPotato, (hud) => {
+        expect(hud.some((d) => typeof d.fuseMs === "number" && typeof d.highlightId === "string")).toBe(true);
+      }],
+      ["bridge-rush", bridgeRush, (hud) => {
+        const v = hud.map((d) => d.visuals as { teams?: unknown; flags?: unknown[] } | undefined).find((x) => x?.teams);
+        expect(v?.flags?.length).toBe(2);
+        expect(hud.some((d) => Array.isArray(d.teamScores))).toBe(true);
+      }],
+      ["builder-panic", builderPanic, (hud) => {
+        expect(hud.some((d) => (d.visuals as { hazardLevel?: unknown } | undefined)?.hazardLevel)).toBe(true);
+        expect(hud.some((d) => typeof d.inventory === "object")).toBe(true);
+      }],
     ];
     for (const [id, factory, check] of cases) {
       it(`${id}: starts, sends its HUD/visuals and runs 12 s without errors`, () => {
@@ -169,6 +181,42 @@ describe("Match running gameplay + MatchFlow", () => {
         check(hud, events);
       });
     }
+  });
+
+  it("hot potato: the server really puts lit TNT in someone's hands", () => {
+    const { match, join, steps } = setup({ "hot-potato": hotPotato });
+    join("a", "Alice");
+    join("b", "Bob");
+    match.handleMessage("a", "ready", { t: "ready", ready: true });
+    match.handleMessage("b", "ready", { t: "ready", ready: true });
+    steps(40 + 5 * 30); // vote + countdown + ~5 s of round (first potato at 3 s)
+    const holders = match.playerStates().filter((p) => p.holding.kind === "block" && p.holding.blockType === 4);
+    expect(holders).toHaveLength(1);
+  });
+
+  it("builder panic: pressing place spends inventory and puts a block in the world", () => {
+    const { match, of, join, steps } = setup({ "builder-panic": builderPanic });
+    const a = join("a", "Alice");
+    join("b", "Bob");
+    match.handleMessage("a", "ready", { t: "ready", ready: true });
+    match.handleMessage("b", "ready", { t: "ready", ready: true });
+    steps(60); // into the round, landed
+    const before = match.sim.getInventory(a);
+    expect(before).toBeGreaterThan(0);
+    const deltasBefore = of("a", "blockDelta").length;
+    // Jump, then press place near the apex: pillar up.
+    let seq = 1000;
+    match.handleMessage("a", "input", { t: "input", ...emptyInput(++seq), jump: true });
+    steps(1);
+    match.handleMessage("a", "input", { t: "input", ...emptyInput(++seq) });
+    steps(6);
+    match.handleMessage("a", "input", { t: "input", ...emptyInput(++seq), place: true });
+    steps(1);
+    match.handleMessage("a", "input", { t: "input", ...emptyInput(++seq), place: false });
+    steps(10);
+    expect(match.sim.getInventory(a)).toBe(before - 1);
+    const placed = of("a", "blockDelta").slice(deltasBefore).flatMap((d) => d.changes).filter((c) => c[3] !== 0);
+    expect(placed.length).toBeGreaterThan(0);
   });
 });
 
