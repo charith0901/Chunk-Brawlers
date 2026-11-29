@@ -27,7 +27,7 @@ export const STATUS_MAX = 80;
 /** A hazard warning is dropped after this long even if its impact never arrives. */
 export const HAZARD_MAX_MS = 10_000;
 /** Keys of `ModeHudData` the HUD understands. Everything else is "extra" (debug panel only). */
-export const HUD_KEYS: ReadonlySet<string> = new Set(["visuals", "scores", "scoreLabel", "scoreTarget", "status", "highlightId"]);
+export const HUD_KEYS: ReadonlySet<string> = new Set(["visuals", "scores", "scoreLabel", "scoreTarget", "status", "highlightId", "highlightLabel"]);
 
 export interface ParsedModeHud {
   status?: string;
@@ -36,6 +36,8 @@ export interface ParsedModeHud {
   scoreLabel?: string;
   scoreTarget?: number;
   highlightId?: string;
+  /** Words after the name, e.g. "is King" (ModeHudData.highlightLabel; overrides MODE_INFO). */
+  highlightLabel?: string;
   extras: Record<string, unknown>;
 }
 
@@ -63,6 +65,7 @@ export function parseModeHud(data: Record<string, unknown>): ParsedModeHud {
     scoreLabel: str(data.scoreLabel, 24),
     scoreTarget: typeof target === "number" && Number.isFinite(target) && target > 0 ? target : undefined,
     highlightId: str(data.highlightId, 64),
+    highlightLabel: str(data.highlightLabel, 32),
     extras,
   };
 }
@@ -244,14 +247,14 @@ export class HudScreen implements Screen {
     const hud = parseModeHud(this.ctx.state.modeHud);
     setText(this.statusEl, hud.status ?? "");
     this.statusEl.hidden = hud.status === undefined;
-    this.renderHighlight(hud.highlightId);
+    this.renderHighlight(hud.highlightId, hud.highlightLabel);
     this.renderScoreboard(hud);
     const showDebug = this.debug && Object.keys(hud.extras).length > 0;
     setChildren(this.debugEl, showDebug ? [hudList(this.ctx, hud.extras)] : []);
     this.debugEl.hidden = !showDebug;
   }
 
-  private renderHighlight(id: string | undefined): void {
+  private renderHighlight(id: string | undefined, label?: string): void {
     this.highlightEl.hidden = id === undefined;
     this.highlightEl.classList.toggle("cb-me", id !== undefined && id === this.ctx.state.playerId);
     if (id === undefined) {
@@ -260,7 +263,7 @@ export class HudScreen implements Screen {
       return;
     }
     const modeId = this.ctx.state.round?.modeId;
-    const verb = modeId !== undefined ? MODE_INFO[modeId]?.highlight : undefined;
+    const verb = label ?? (modeId !== undefined ? MODE_INFO[modeId]?.highlight : undefined);
     this.highlightEl.setAttribute("data-player", id);
     setChildren(this.highlightEl, [
       h("span", { class: "cb-crown", text: CROWN, attrs: { "aria-hidden": "true" } }),

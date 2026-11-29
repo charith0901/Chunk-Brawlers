@@ -95,5 +95,7 @@ export interface ModeHudData {
   status?: string;
   /** A highlighted player (KotH king, Hot Potato holder). */
   highlightId?: string;
+  /** Words after the highlighted player's name, e.g. "is King" or "has the potato". Optional. */
+  highlightLabel?: string;
   [key: string]: unknown;
 }

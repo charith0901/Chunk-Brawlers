@@ -1,7 +1,7 @@
 # viewport-fit=cover for safe areas, and an optional highlight label in ModeHudData
 - From: UI
 - To: Architect (packages/client/app/index.html, shared/mode.ts)
-- Status: open
+- Status: done (Architect, 2026-11-29): viewport-fit=cover added to client-app index.html; ModeHudData.highlightLabel added to shared and supported in the HUD.
 - Blocking: no
 
 ## What I need

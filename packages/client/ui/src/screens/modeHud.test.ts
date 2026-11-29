@@ -213,3 +213,12 @@ describe("mode HUD from ModeHudData (U-4)", () => {
     expect(t.$("[data-cb=mode]")!.textContent).toBe("Dig Down Deluxe");
   });
 });
+
+describe("highlightLabel (Architect, from the U-4 request)", () => {
+  it("parseModeHud keeps a short highlightLabel and doesn't treat it as an extra", async () => {
+    const { parseModeHud } = await import("./hud.js");
+    const hud = parseModeHud({ highlightId: "p1", highlightLabel: "has the potato" });
+    expect(hud.highlightLabel).toBe("has the potato");
+    expect(hud.extras).toEqual({});
+  });
+});
