@@ -4,6 +4,7 @@
 import * as THREE from "three";
 import { CHUNK_SIZE, parseChunkKey } from "@cb/shared";
 import { meshChunk, type ChunkSource, type MeshArrays } from "../mesher.js";
+import { BLOCK_LINEAR, themeBlockLinear, type ThemeSpec } from "../palette.js";
 import type { WorldChangeTracker } from "../tracker.js";
 
 interface ChunkEntry {
@@ -30,6 +31,16 @@ export class ChunkMeshes {
   private chunks = new Map<string, ChunkEntry>();
   /** Last remesh duration (ms), for debugging/HUD. */
   lastRemeshMs = 0;
+  /** Linear block colours used when meshing (island theme, R-6). */
+  private palette: Float32Array = BLOCK_LINEAR;
+
+  /** Switch block palette + glass look. Callers must mark every chunk dirty afterwards (tracker.reset()). */
+  setTheme(spec: ThemeSpec): void {
+    this.palette = themeBlockLinear(spec.theme);
+    this.glassMaterial.opacity = spec.glassOpacity;
+    this.glassMaterial.emissive.setHex(spec.glassEmissive);
+    this.glassMaterial.emissiveIntensity = spec.glassEmissiveIntensity;
+  }
 
   constructor(private readonly world: ChunkSource, private readonly tracker: WorldChangeTracker, atlas: THREE.Texture) {
     this.group.name = "chunks";
@@ -85,7 +96,7 @@ export class ChunkMeshes {
 
   private remesh(key: string): void {
     const [cx, cy, cz] = parseChunkKey(key);
-    const data = meshChunk(this.world, cx, cy, cz);
+    const data = meshChunk(this.world, cx, cy, cz, this.palette);
     let entry = this.chunks.get(key);
     if (!entry) {
       if (!data) return;

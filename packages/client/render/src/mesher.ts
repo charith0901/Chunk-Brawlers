@@ -207,8 +207,9 @@ function writeFaces(
  * Mesh one chunk. Returns null if the chunk has no blocks at all.
  * Two passes: (1) visible-face masks and counts, (2) write straight into exactly-sized output arrays.
  * Allocates only the returned arrays (scratch buffers are module-level and reused).
+ * `palette` = linear block colours (BLOCK_LINEAR layout); pass themeBlockLinear(theme) for island themes (R-6).
  */
-export function meshChunk(src: ChunkSource, cx: number, cy: number, cz: number): ChunkMeshData | null {
+export function meshChunk(src: ChunkSource, cx: number, cy: number, cz: number, palette: Float32Array = BLOCK_LINEAR): ChunkMeshData | null {
   const blocks = src.getChunkBlocks(cx, cy, cz);
   if (!blocks) return null;
   const stages = src.getChunkStages(cx, cy, cz);
@@ -274,7 +275,7 @@ export function meshChunk(src: ChunkSource, cx: number, cy: number, cz: number):
     const t = blocks[i]!;
     const cracked = stages !== undefined && stages[i] === CrackStage.Cracked;
     const k = (cracked ? CRACKED_TINT : 1) * variation(wx + x, wy + y, wz + z);
-    const r = BLOCK_LINEAR[t * 3]! * k, g = BLOCK_LINEAR[t * 3 + 1]! * k, b = BLOCK_LINEAR[t * 3 + 2]! * k;
+    const r = palette[t * 3]! * k, g = palette[t * 3 + 1]! * k, b = palette[t * 3 + 2]! * k;
     if (cls[pidx(x, y, z)] === OPAQUE) fo = writeFaces(opaque, fo, m, x, y, z, r, g, b, cracked ? 1 : 0);
     else fg = writeFaces(glass, fg, m, x, y, z, r, g, b, cracked ? 1 : 0);
   }

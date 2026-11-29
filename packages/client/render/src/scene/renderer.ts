@@ -3,14 +3,17 @@
  * Renders only what the world and snapshots say; never decides game state and never reads input.
  */
 import * as THREE from "three";
-import { BlockType, CHUNK_SIZE, parseChunkKey, type GameEvent, type IWorld, type PlayerState, type Vec3 } from "@cb/shared";
+import { BlockType, CHUNK_SIZE, parseChunkKey, type GameEvent, type IWorld, type ModeVisuals, type PlayerState, type Vec3 } from "@cb/shared";
 import { DEFAULT_FOLLOW, followOffset, smoothFactor, type FollowCameraOptions } from "../camera.js";
 import { PlayerInterpolator } from "../interp.js";
+import { skinColors, themeBlockLinear, themeSpec, type IslandTheme } from "../palette.js";
 import { WorldChangeTracker } from "../tracker.js";
 import { Characters } from "./characters.js";
 import { ChunkMeshes } from "./chunks.js";
 import { Effects } from "./effects.js";
 import { createEnvironment } from "./environment.js";
+import { ModeVisualsLayer } from "./modeVisuals.js";
+import { Hazards, Projectiles } from "./projectiles.js";
 import { makeCrackAtlas } from "./textures.js";
 
 export interface RendererOptions {
@@ -35,6 +38,12 @@ export interface RenderStats {
   crumbling: number;
   drawCalls: number;
   triangles: number;
+  /** Island theme in use (R-6). */
+  theme: IslandTheme;
+  /** Thrown blocks in flight (R-7). */
+  projectiles: number;
+  /** Active hazard warnings (R-5). */
+  hazards: number;
 }
 
 export interface GameRenderer {
@@ -52,8 +61,16 @@ export interface GameRenderer {
   setLook(yaw: number, pitch: number): void;
   /** Camera target used when there is no local player (lobby, spectating, demo). null = auto. */
   setFocus(pos: Vec3 | null): void;
-  /** Rebuild every chunk. Call after world.loadIsland() (also auto-detected when islandId changes). */
-  reloadWorld(): void;
+  /**
+   * Rebuild every chunk and re-apply the island theme. Call after world.loadIsland() (also auto-detected
+   * when islandId changes). Pass the island's `theme` (worldInit.island.theme); if omitted it is read
+   * via world.serialize() (R-6).
+   */
+  reloadWorld(theme?: IslandTheme): void;
+  /** Mode overlays from modeHud.data.visuals (R-5): ring, zone, goal, hazardLevel. null clears them. */
+  setModeVisuals(v: ModeVisuals | null): void;
+  /** Client's estimate of serverTime − Date.now() (ms), used to time hazard warnings (impactAt is server epoch ms). */
+  setServerClockOffset(ms: number): void;
   /** Advance animations/VFX and draw one frame. */
   frame(dtMs: number): void;
   /** Re-read the parent element size (also done automatically via ResizeObserver). */
@@ -91,6 +108,14 @@ export function createRenderer(parent: HTMLElement, world: IWorld, opts: Rendere
   scene.add(effects.group);
   const characters = new Characters();
   scene.add(characters.group);
+  const modeLayer = new ModeVisualsLayer();
+  scene.add(modeLayer.group);
+  const hazards = new Hazards(effects);
+  scene.add(hazards.group);
+  const projectiles = new Projectiles(effects, (id, out) => characters.positionOf(id, out));
+  scene.add(projectiles.group);
+  let clockOffset = 0;
+  let theme: IslandTheme = "grass";
 
   const interp = new PlayerInterpolator(opts.interpolationDelayMs ?? 100);
   let localId: string | null = null;
@@ -120,7 +145,31 @@ export function createRenderer(parent: HTMLElement, world: IWorld, opts: Rendere
   const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => resize()) : null;
   ro?.observe(parent);
 
-  function reloadWorld(): void {
+  function applyTheme(t: string | undefined): void {
+    const spec = themeSpec(t);
+    theme = spec.theme;
+    env.setTheme(spec);
+    chunks.setTheme(spec);
+    effects.palette = themeBlockLinear(spec.theme);
+  }
+
+  function readTheme(): IslandTheme | undefined {
+    try {
+      return world.serialize().theme;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Owner tint for the KotH zone: that player's skin body colour. */
+  modeLayer.ownerColor = (id) => {
+    const p = lastPlayers?.find((q) => q.id === id);
+    return skinColors(p?.skin ?? id).body;
+  };
+  applyTheme(readTheme());
+
+  function reloadWorld(t?: IslandTheme): void {
+    applyTheme(t ?? readTheme());
     tracker.reset();
     islandId = world.islandId;
     autoFocus = computeAutoFocus(world);
@@ -152,6 +201,20 @@ export function createRenderer(parent: HTMLElement, world: IWorld, opts: Rendere
         if (e.victimId === localId) addTrauma(0.4);
         break;
       }
+      case "hazardWarning":
+        hazards.warn(e.id, e.pos, e.radius, e.impactAt, Date.now() + clockOffset);
+        break;
+      case "hazardImpact":
+        hazards.impact(e.id, e.pos, e.radius);
+        addTrauma(0.9, tmp.set(e.pos[0], e.pos[1], e.pos[2]));
+        break;
+      case "thrown":
+        if (e.blockType !== undefined) projectiles.throwBlock(e.projectileId, e.blockType, e.pos, e.vel);
+        else if (e.targetId) projectiles.throwPlayer(e.targetId);
+        break;
+      case "projectileEnd":
+        projectiles.end(e.projectileId, e.pos);
+        break;
       case "announce":
         break; // UI's job
     }
@@ -206,6 +269,9 @@ export function createRenderer(parent: HTMLElement, world: IWorld, opts: Rendere
       effects.trauma = Math.max(0, effects.trauma - dtMs / 700);
     }
 
+    projectiles.update(dtMs);
+    hazards.update(dtMs, Date.now() + clockOffset);
+    modeLayer.update(dtMs, target);
     effects.update(dtMs);
     env.update(dtMs, camera, target);
     renderer.render(scene, camera);
@@ -231,6 +297,12 @@ export function createRenderer(parent: HTMLElement, world: IWorld, opts: Rendere
       focusOverride = pos ? [pos[0], pos[1], pos[2]] : null;
     },
     reloadWorld,
+    setModeVisuals(v) {
+      modeLayer.set(v);
+    },
+    setServerClockOffset(ms) {
+      if (Number.isFinite(ms)) clockOffset = ms;
+    },
     frame,
     resize,
     stats() {
@@ -241,6 +313,9 @@ export function createRenderer(parent: HTMLElement, world: IWorld, opts: Rendere
         crumbling: tracker.crumbling.size,
         drawCalls: renderer.info.render.calls,
         triangles: renderer.info.render.triangles,
+        theme,
+        projectiles: projectiles.flyingCount,
+        hazards: hazards.activeCount,
       };
     },
     dispose() {
@@ -249,6 +324,9 @@ export function createRenderer(parent: HTMLElement, world: IWorld, opts: Rendere
       chunks.dispose();
       effects.dispose();
       characters.dispose();
+      modeLayer.dispose();
+      hazards.dispose();
+      projectiles.dispose();
       env.dispose();
       atlas.dispose();
       renderer.dispose();

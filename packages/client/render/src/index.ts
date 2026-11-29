@@ -1,5 +1,5 @@
 /**
- * @cb/render: three.js rendering for Chunk Brawlers (R-1…R-4).
+ * @cb/render: three.js rendering for Chunk Brawlers (R-1…R-7).
  * OWNER: Rendering agent. See docs/briefs/render.md.
  */
 export { createRenderer, type GameRenderer, type RendererOptions, type RenderStats } from "./scene/renderer.js";
@@ -9,4 +9,5 @@ export { meshChunk, type ChunkMeshData, type ChunkSource, type MeshArrays } from
 export { WorldChangeTracker, type BlockChange, type CrumblingBlock } from "./tracker.js";
 export { PlayerInterpolator, type InterpolatedPlayer } from "./interp.js";
 export { followOffset, DEFAULT_FOLLOW, type FollowCameraOptions } from "./camera.js";
-export { skinColors } from "./palette.js";
+export { skinColors, themeSpec, themeBlockLinear, THEMES, ISLAND_THEMES, type IslandTheme, type ThemeSpec } from "./palette.js";
+export { arcPosition, projectileExpired, warningProgress, meteorPosition, zoneColor } from "./modefx.js";
