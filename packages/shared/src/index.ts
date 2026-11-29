@@ -8,3 +8,5 @@ export * from "./protocol.js";
 export * from "./mode.js";
 export * from "./rng.js";
 export * from "./snapshot.js";
+export * from "./room.js";
+export * from "./skins.js";

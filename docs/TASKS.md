@@ -89,4 +89,16 @@ Batch 2 (contracts: `InputFrame.place?`, optional ModeContext `blast/giveBlock/c
 | U-6 | Team scoreboard + names/colours, inventory counter, big fuse countdown | Input/UI | B2 contracts | mock HUD tests per mode | done |
 | A-3 | Server: implement new ModeContext host APIs + forward sim events to `flow.simEvent`; client: place input, inventory to touch | Architect | G-5, G-6, M-* | 3 new modes playable | done |
 
-Later: cosmetics/skins, knockout replay, daily challenges.
+## Customization (room options + player settings)
+
+Contracts: `shared/room.ts` (RoomSettings, sanitizeRoomSettings), `shared/skins.ts` (skin = "<colour>:<accessory>"), ClientMsg `roomSettings`/`kick`/`start`/`profile`, `lobby.settings`, `voteOptions.hostPicks`.
+
+| ID | Task | Owner | Depends | Done when | Status |
+|---|---|---|---|---|---|
+| N-6 | Room settings on the server: host-only, lobby-only, maxPlayers/lock in onAuth, kick, host start, profile, settings → flow.configure | Netcode | C contracts | socket tests for each | todo |
+| M-11 | MatchFlow.configure (rounds, pool, selection vote/host/random, timeScale) + every mode honours timeScale | Modes | C contracts | tests per selection + per mode | todo |
+| R-9 | Skins from parseSkin (palette colour + voxel accessories) + runtime setGraphics (quality, screen shake) | Rendering | C contracts | pure tests; demo shows accessories | todo |
+| U-7 | Lobby room-settings editor (host) / read-only (others), kick, Start; settings panel (profile + graphics) in localStorage | UI | C contracts | happy-dom tests | todo |
+| A-4 | Client wiring: callbacks → messages, saved skin on join, graphics → renderer, locked/full errors | Architect | all above | two-tab browser check | todo |
+
+Later: offline vs computers (deferred), knockout replay, daily challenges.

@@ -58,6 +58,12 @@ client                                   server
 4. Player ids are `p1`, `p2`, … in join order, per room. The host is the earliest player still present.
 5. Inputs with `seq ≤` the last accepted seq are dropped. The server uses at most one input frame per tick and queues up to 8, rate-limited to 2× `INPUT_RATE`.
 
+### Room customization
+- The host (`lobby.hostId`) may send `roomSettings` (lobby phase only). The server merges it with `sanitizeRoomSettings` and broadcasts `lobby` with `settings`.
+- `kick` and `start` are host only. `start` works when `settings.hostCanStart` is on, even if not everyone is ready.
+- `maxPlayers` and `locked` are enforced when someone joins. Colyseus join errors come back to the client, which maps them to "Room is full" or "Room is locked".
+- `profile {name?, skin?}` changes your look outside rounds. Skins use the `shared/skins.ts` format; anything invalid is replaced by the server.
+
 - Colyseus message type = the `t` field, e.g. `room.send("input", msg)` / `room.onMessage("snapshot", …)`. Send the whole object, including `t`.
 - The server runs **`isClientMsg`** on every incoming message and drops anything that fails.
 - **Clock:** `endsAt`, `startsAt` and `serverTime` are server epoch ms (`Date.now()` on the server). `welcome` and `snapshot` carry `serverTime`, so clients keep `offset = serverTime - Date.now()` and count down against `Date.now() + offset`.

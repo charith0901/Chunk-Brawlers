@@ -9,6 +9,8 @@
  *
  * 2026-11-29: added welcome.serverTime?, snapshot.serverTime?, voteOptions.modes?, roundStart.modeName?
  *   (all optional, additive). Affects: server (should fill them), ui (consumes). Request: ui-to-architect-vote-meta-and-clock.
+ * 2026-11-29: Customization: ClientMsg roomSettings/kick/start/profile, lobby.settings?, voteOptions.hostPicks?
+ *   (additive). Affects: server, modes, ui, client-app. See shared/room.ts and shared/skins.ts.
  * 2026-11-29: Phase 4 batch 2: optional InputFrame.place (Builder Panic). Affects: input, gameplay, server.
  * 2026-11-29: added GameEvent hazardWarning/hazardImpact (additive; Phase 4 Meteor Shower). Affects: modes, render.
  *   modeHud data conventions: see ModeHudData / ModeVisuals in mode.ts.
@@ -19,6 +21,7 @@
 import type { BlockType } from "./blocks.js";
 import type { Vec3 } from "./coords.js";
 import type { IslandJson } from "./island.js";
+import type { RoomSettings } from "./room.js";
 import type { InputFrame, PlayerState } from "./player.js";
 import type { BlockDelta } from "./world.js";
 
@@ -28,7 +31,15 @@ export type ClientMsg =
   | { t: "join"; name: string; skin?: string }
   | ({ t: "input" } & InputFrame)
   | { t: "vote"; modeId: string }
-  | { t: "ready"; ready: boolean };
+  | { t: "ready"; ready: boolean }
+  /** Host only, lobby phase only. Any subset; the server sanitizes (shared/room.ts sanitizeRoomSettings). */
+  | { t: "roomSettings"; settings: Partial<RoomSettings> }
+  /** Host only: remove a player from the room. */
+  | { t: "kick"; playerId: string }
+  /** Host only, lobby phase, when settings.hostCanStart: start the match even if not everyone is ready. */
+  | { t: "start" }
+  /** Change your name and/or look (lobby/voting/results only, not mid-round). skin: shared/skins.ts format. */
+  | { t: "profile"; name?: string; skin?: string };
 
 // ───────── Server → Client ─────────
 
@@ -80,8 +91,10 @@ export type ServerMsg =
   | { t: "blockDelta"; tick: number; changes: BlockDelta[] }
   /** Player states. ackSeq = last input seq processed for the *receiving* client. */
   | { t: "snapshot"; tick: number; ackSeq: number; players: PlayerState[]; serverTime?: number }
-  | { t: "lobby"; phase: MatchPhase; players: LobbyPlayer[]; hostId: string; round: number; totalRounds: number }
-  | { t: "voteOptions"; modeIds: string[]; endsAt: number; modes?: ModeInfo[] }
+  /** settings: always sent by the server since the customization phase (optional only for older servers). */
+  | { t: "lobby"; phase: MatchPhase; players: LobbyPlayer[]; hostId: string; round: number; totalRounds: number; settings?: RoomSettings }
+  /** hostPicks: selection "host" (only the host's vote counts; endsAt may be far away). */
+  | { t: "voteOptions"; modeIds: string[]; endsAt: number; modes?: ModeInfo[]; hostPicks?: boolean }
   | { t: "voteTally"; votes: Record<string, number> }
   | { t: "roundStart"; modeId: string; modeName?: string; islandId: string; startsAt: number; endsAt: number }
   /** Mode-specific HUD info, e.g. { ringRadius: 12 } or { kingId: "p3", scores: {...} }. */
@@ -123,6 +136,18 @@ export function isClientMsg(v: unknown): v is ClientMsg {
       return isStr(v.modeId, 32);
     case "ready":
       return isBool(v.ready);
+    case "roomSettings":
+      return isObj(v.settings) && JSON.stringify(v.settings).length <= 2048; // fields are sanitized by the server
+    case "kick":
+      return isStr(v.playerId, 32);
+    case "start":
+      return true;
+    case "profile":
+      return (
+        (v.name === undefined || (isStr(v.name, 24) && v.name.trim().length > 0)) &&
+        (v.skin === undefined || isStr(v.skin, 32)) &&
+        (v.name !== undefined || v.skin !== undefined)
+      );
     default:
       return false;
   }
