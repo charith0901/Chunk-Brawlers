@@ -17,9 +17,12 @@ export function setup(opts: UIOptions & { href?: () => string } = {}) {
   const root = document.createElement("div");
   document.body.append(root);
   let clock = 1_000_000;
-  const storage = memoryStorage();
+  const storage = opts.storage !== undefined ? opts.storage : memoryStorage();
   const copied: string[] = [];
-  const callbacks = { onJoin: vi.fn(), onReady: vi.fn(), onVote: vi.fn() };
+  const callbacks = {
+    onJoin: vi.fn(), onReady: vi.fn(), onVote: vi.fn(),
+    onRoomSettings: vi.fn(), onKick: vi.fn(), onStart: vi.fn(), onProfile: vi.fn(), onGraphics: vi.fn(),
+  };
   const ui = createUI(root, callbacks, {
     now: () => clock,
     href: () => "https://brawl.test/play?foo=1",

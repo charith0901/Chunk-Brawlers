@@ -1,12 +1,13 @@
 /**
  * runDemo(root): cycles every screen using mock server traffic, no server needed.
- * Interactive too: Join/Create, Ready and Vote clicks are echoed back like a fake server would.
+ * Interactive too: Join/Create, Ready and Vote clicks are echoed back like a fake server would,
+ * and so are the U-7 host controls (room settings, kick, Start) and profile saves.
  *
  *   import { runDemo } from "@cb/ui";
  *   const demo = runDemo(document.getElementById("ui")!);
  *   // demo.next() to skip ahead, demo.stop() to tear down.
  */
-import type { LobbyPlayer, ServerMsg, ServerMsgOf } from "@cb/shared";
+import { defaultRoomSettings, sanitizeRoomSettings, type LobbyPlayer, type ServerMsg, type ServerMsgOf } from "@cb/shared";
 import { fakeLobby, fakeSnapshots } from "@cb/shared/mocks";
 import { MOCK_HUD, MOCK_HUD_MODES } from "./mockHud.js";
 import { createUI, type UI, type UIOptions } from "./ui.js";
@@ -36,7 +37,8 @@ const STREAM_MS = 50;
 export function runDemo(root: HTMLElement, options: DemoOptions = {}): Demo {
   const stepMs = options.stepMs ?? 5_000;
   const now = options.ui?.now ?? (() => Date.now());
-  let lobby: ServerMsgOf<"lobby"> = fakeLobby(6);
+  const freshLobby = (): ServerMsgOf<"lobby"> => ({ ...fakeLobby(6), round: 0, settings: defaultRoomSettings(MODES) });
+  let lobby: ServerMsgOf<"lobby"> = freshLobby();
   const tally: Record<string, number> = {};
   let myVote: string | undefined;
   let stream: ReturnType<typeof setInterval> | undefined;
@@ -56,6 +58,21 @@ export function runDemo(root: HTMLElement, options: DemoOptions = {}): Demo {
         myVote = modeId;
         tally[modeId] = (tally[modeId] ?? 0) + 1;
         send({ t: "voteTally", votes: { ...tally } });
+      },
+      onRoomSettings: (partial) => {
+        if (!lobby.settings) return;
+        const settings = sanitizeRoomSettings(partial, lobby.settings, MODES, lobby.players.length);
+        lobby = { ...lobby, settings, totalRounds: settings.rounds };
+        send(lobby);
+      },
+      onKick: (playerId) => {
+        lobby = { ...lobby, players: lobby.players.filter((p) => p.id !== playerId) };
+        send(lobby);
+      },
+      onStart: () => goto(steps.findIndex((s) => s.name === "vote")),
+      onProfile: ({ name, skin }) => {
+        lobby = { ...lobby, players: lobby.players.map((p) => (p.id === ME ? { ...p, name, skin } : p)) };
+        send(lobby);
       },
     },
     { syncUrl: false, ...options.ui },
@@ -89,9 +106,10 @@ export function runDemo(root: HTMLElement, options: DemoOptions = {}): Demo {
   const steps: Array<{ name: string; run(): void }> = [
     { name: "join", run: () => ui.showScreen("join") },
     {
-      name: "lobby",
+      // Guest view: p0 hosts, so the room settings show as a read-only summary.
+      name: "lobby (guest: settings summary)",
       run: () => {
-        lobby = { ...fakeLobby(6), round: 0 };
+        lobby = freshLobby();
         send({ t: "welcome", playerId: ME, tick: 0, roomCode: "DEMO" });
         send(lobby);
       },
@@ -102,6 +120,18 @@ export function runDemo(root: HTMLElement, options: DemoOptions = {}): Demo {
         lobby = { ...lobby, players: lobby.players.map((p): LobbyPlayer => ({ ...p, ready: true })) };
         send(lobby);
       },
+    },
+    {
+      // Host view: settings editor, kick buttons and Start.
+      name: "lobby (host: settings editor)",
+      run: () => {
+        lobby = { ...lobby, hostId: ME };
+        send(lobby);
+      },
+    },
+    {
+      name: "settings panel",
+      run: () => ui.openSettings("profile"),
     },
     {
       name: "vote",
@@ -118,6 +148,19 @@ export function runDemo(root: HTMLElement, options: DemoOptions = {}): Demo {
           send({ t: "voteTally", votes: { ...tally } });
           if (n >= 5) stopStream();
         }, Math.max(100, stepMs / 6));
+      },
+    },
+    {
+      // Guest view of a host-picks vote: cards are locked; the host's pick lights up.
+      name: "vote (host picks)",
+      run: () => {
+        for (const k of Object.keys(tally)) delete tally[k];
+        myVote = undefined;
+        stopStream();
+        lobby = { ...lobby, hostId: "p0", settings: lobby.settings && { ...lobby.settings, selection: "host" } };
+        setPhase("voting");
+        send({ t: "voteOptions", modeIds: [...MODES], endsAt: now() + 120_000, hostPicks: true });
+        setTimeoutTracked(() => send({ t: "voteTally", votes: { "king-of-the-hill": 1 } }), Math.min(1_000, stepMs / 3));
       },
     },
     // One HUD step per Phase 4 mode HUD shape (U-4, plus U-6: teams, inventory, fuse), so each can be
@@ -181,6 +224,7 @@ export function runDemo(root: HTMLElement, options: DemoOptions = {}): Demo {
 
   function goto(i: number): void {
     step = ((i % steps.length) + steps.length) % steps.length;
+    ui.closeSettings();
     steps[step]!.run();
   }
 

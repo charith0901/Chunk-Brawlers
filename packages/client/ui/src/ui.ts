@@ -14,7 +14,9 @@ import { HudScreen } from "./screens/hud.js";
 import { JoinScreen } from "./screens/join.js";
 import { LobbyScreen } from "./screens/lobby.js";
 import { MatchEndScreen, ResultsScreen } from "./screens/results.js";
+import { SettingsPanel, type SettingsTab } from "./screens/settingsPanel.js";
 import { VoteScreen } from "./screens/vote.js";
+import { cloneSettings, loadSettings, type UserSettings } from "./settings.js";
 import { injectStyles } from "./styles.js";
 
 export type ScreenName = "join" | "lobby" | "vote" | "hud" | "results" | "matchEnd";
@@ -22,6 +24,22 @@ export type ScreenName = "join" | "lobby" | "vote" | "hud" | "results" | "matchE
 export const ANNOUNCE_MS = 2_500;
 export const ANNOUNCE_MAX = 3;
 export const ERROR_MS = 5_000;
+
+export type JoinErrorKind = "full" | "locked" | "notFound" | "unreachable";
+
+/** Friendly join-failure text (U-7). `code` = the room code the player tried, if any. */
+export function joinErrorText(kind: JoinErrorKind, code?: string): string {
+  const room = code ? `Room ${code}` : "That room";
+  switch (kind) {
+    case "full": return `${room} is full. Try again in a bit, or create your own room.`;
+    case "locked": return `${room} is locked. Ask the host to unlock it.`;
+    case "notFound": return code ? `Couldn't find room ${code}. Check the code and try again.` : "Couldn't find that room. Check the code and try again.";
+    case "unreachable": return "Can't reach the game server. Check your connection and try again.";
+  }
+}
+
+/** Server announce text that means we were removed from the room. */
+export const KICKED_RE = /^you were kicked/i;
 
 export interface UIOptions extends Partial<UIEnv> {
   /** Rewrite the address bar to `?room=CODE` after `welcome`, so the URL itself is the invite. Default true. */
@@ -31,6 +49,8 @@ export interface UIOptions extends Partial<UIEnv> {
    * (client-app sets it on touch devices), re-checked whenever that class changes.
    */
   touch?: boolean;
+  /** Random source for the default skin colour (tests). Default Math.random. */
+  random?: () => number;
 }
 
 /** Class client-app puts on <html> for touch devices. */
@@ -47,6 +67,13 @@ export interface UI {
   showError(text: string): void;
   /** Local big-text announcement (same style as server `announce` events). */
   announce(text: string): void;
+  /** U-7: back to the join screen with a friendly join-failure message. */
+  showJoinError(kind: JoinErrorKind, code?: string): void;
+  /** U-7: open the settings panel (the gear does this too). */
+  openSettings(tab?: SettingsTab): void;
+  closeSettings(): void;
+  /** U-7: saved profile + graphics (a copy). Read `skin` when joining and `graphics` at startup. */
+  readonly settings: UserSettings;
   readonly screen: ScreenName;
   /** "touch" while the touch layout is active (keeps the HUD out of the touch-control zones). */
   readonly layout: "touch" | "pointer";
@@ -131,8 +158,17 @@ export function createUI(root: HTMLElement, callbacks: Partial<UICallbacks> = {}
     onJoin: callbacks.onJoin ?? (() => {}),
     onReady: callbacks.onReady ?? (() => {}),
     onVote: callbacks.onVote ?? (() => {}),
+    onRoomSettings: callbacks.onRoomSettings ?? (() => {}),
+    onKick: callbacks.onKick ?? (() => {}),
+    onStart: callbacks.onStart ?? (() => {}),
+    onProfile: callbacks.onProfile ?? (() => {}),
+    onGraphics: callbacks.onGraphics ?? (() => {}),
   };
-  const ctx: UIContext = createContext(cbs, env);
+  const docRoot = root.ownerDocument.documentElement;
+  const touchDevice = options.touch ?? (docRoot.classList.contains(TOUCH_ROOT_CLASS) || coarsePointer());
+  const settings = loadSettings(env.storage, touchDevice, options.random);
+  const ctx: UIContext = createContext(cbs, env, undefined, settings);
+  ctx.persist(); // writes defaults / the migrated cb.name once, so the random colour sticks
   const syncUrl = options.syncUrl ?? true;
 
   const container = h("div", { class: "cb-ui", attrs: { "data-cb": "ui" } });
@@ -152,8 +188,7 @@ export function createUI(root: HTMLElement, callbacks: Partial<UICallbacks> = {}
   };
 
   let current: ScreenName = "join";
-
-  const docRoot = root.ownerDocument.documentElement;
+  const panel = new SettingsPanel(ctx, container, (name) => join.setName(name));
   function applyLayout(): void {
     const touch = options.touch ?? docRoot.classList.contains(TOUCH_ROOT_CLASS);
     const changed = touch !== ctx.state.touch;
@@ -180,6 +215,28 @@ export function createUI(root: HTMLElement, callbacks: Partial<UICallbacks> = {}
     }, ms);
     timeouts.add(id);
   };
+
+  /** Forget the room session (kicked / disconnected), keeping the room code for the join form. */
+  function resetSession(): void {
+    const s = ctx.state;
+    s.playerId = undefined;
+    s.lobby = undefined;
+    s.voteOptions = undefined;
+    s.voteTally = {};
+    s.myVote = undefined;
+    s.round = undefined;
+    s.modeHud = {};
+    s.myKnockback = 0;
+    s.roundEnd = undefined;
+    s.matchEnd = undefined;
+  }
+
+  function showJoin(error?: string): void {
+    if (destroyed) return;
+    resetSession();
+    show("join");
+    if (error !== undefined) join.showError(error);
+  }
 
   function show(name: ScreenName): void {
     if (destroyed || name === current) return;
@@ -215,7 +272,10 @@ export function createUI(root: HTMLElement, callbacks: Partial<UICallbacks> = {}
       if (msg.t === "welcome") syncAddressBar(msg.roomCode);
       if (msg.t === "event") {
         const ev = msg.event;
-        if (ev.kind === "announce") announce(ev.text);
+        if (ev.kind === "announce" && KICKED_RE.test(ev.text)) {
+          showJoin(ev.text);
+          return;
+        } else if (ev.kind === "announce") announce(ev.text);
         else if (ev.kind === "knockout" && ev.victimId === ctx.state.playerId && current !== "hud") {
           announce(knockoutText(ev, ctx.name));
         }
@@ -224,7 +284,22 @@ export function createUI(root: HTMLElement, callbacks: Partial<UICallbacks> = {}
       if (target && (current !== "join" || ctx.state.playerId !== undefined)) show(target);
       screens[current].update(msg);
     },
-    showScreen: show,
+    showScreen(name: ScreenName): void {
+      if (name === "join") showJoin();
+      else show(name);
+    },
+    showJoinError(kind: JoinErrorKind, code?: string): void {
+      showJoin(joinErrorText(kind, code));
+    },
+    openSettings(tab?: SettingsTab): void {
+      if (!destroyed) panel.open(tab);
+    },
+    closeSettings(): void {
+      panel.close();
+    },
+    get settings() {
+      return cloneSettings(ctx.settings);
+    },
     showError(text: string): void {
       if (destroyed) return;
       if (current === "join") {
@@ -248,6 +323,7 @@ export function createUI(root: HTMLElement, callbacks: Partial<UICallbacks> = {}
     destroy(): void {
       if (destroyed) return;
       observer?.disconnect();
+      panel.destroy();
       screens[current].unmount();
       for (const id of timeouts) clearTimeout(id);
       timeouts.clear();
@@ -255,4 +331,12 @@ export function createUI(root: HTMLElement, callbacks: Partial<UICallbacks> = {}
       destroyed = true;
     },
   };
+}
+
+function coarsePointer(): boolean {
+  try {
+    return typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+  } catch {
+    return false;
+  }
 }

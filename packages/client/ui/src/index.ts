@@ -3,7 +3,16 @@
  * @cb/ui: plain-DOM overlay screens (join, lobby, vote, HUD, results, match end).
  * Importing the package is enough; CSS is injected by createUI().
  */
-export { createUI, TOUCH_ROOT_CLASS, TOUCH_LAYOUT_CLASS, type UI, type UIOptions, type ScreenName } from "./ui.js";
+export {
+  createUI, joinErrorText, KICKED_RE, TOUCH_ROOT_CLASS, TOUCH_LAYOUT_CLASS,
+  type UI, type UIOptions, type ScreenName, type JoinErrorKind,
+} from "./ui.js";
+export {
+  SETTINGS_STORAGE_KEY, GRAPHICS_QUALITIES, defaultSettings, loadSettings, saveSettings,
+  type UserSettings, type GraphicsSettings, type GraphicsQuality,
+} from "./settings.js";
+export { SettingsPanel, avatarPreview, type SettingsTab } from "./screens/settingsPanel.js";
+export { RoomSettingsSection, settingsSummary, ROOM_MODE_IDS } from "./screens/roomSettings.js";
 export { runDemo, type Demo, type DemoOptions } from "./demo.js";
 export type { JoinRequest, UICallbacks, UIEnv, UIState, Screen, UIContext } from "./context.js";
 export { createContext, initialState } from "./context.js";
