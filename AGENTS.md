@@ -35,7 +35,7 @@ Each `package.json` lists only these dependencies. pnpm is strict, so importing 
 pnpm install                          # once
 pnpm typecheck                        # tsc --noEmit in every package
 pnpm test                             # all Vitest projects
-pnpm vitest run --project @cb/world   # one package (project name = package name)
+pnpm vitest run --project @cb/world   # one package (project name = package name; see vitest.config.ts)
 pnpm dev                              # client shell at http://localhost:5173
 pnpm dev:server                       # server (once Netcode adds the script)
 ```
