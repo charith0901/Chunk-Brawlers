@@ -76,9 +76,16 @@ export function startGame(appEl: HTMLElement, uiEl: HTMLElement): GameClient {
       onJoin: (req) => void join(req),
       onReady: (ready) => send({ t: "ready", ready }),
       onVote: (modeId) => send({ t: "vote", modeId }),
+      // Room customization (host-only on the server) and personal settings.
+      onRoomSettings: (settings) => send({ t: "roomSettings", settings }),
+      onKick: (playerId) => send({ t: "kick", playerId }),
+      onStart: () => send({ t: "start" }),
+      onProfile: ({ name, skin }) => send({ t: "profile", name, skin }),
+      onGraphics: (g) => renderer.setGraphics(g),
     },
     { now: () => Date.now() + clockOffset },
   );
+  renderer.setGraphics(ui.settings.graphics); // saved quality / screen shake
 
   function send(msg: ClientMsg): void {
     room?.send(msg.t, msg);
@@ -92,11 +99,14 @@ export function startGame(appEl: HTMLElement, uiEl: HTMLElement): GameClient {
       room = req.roomCode ? await client.join(ROOM_NAME, { code: req.roomCode }) : await client.create(ROOM_NAME, {});
     } catch (err) {
       console.warn("[cb] join failed", err);
-      ui.showError(
-        req.roomCode
-          ? `Couldn't join room ${req.roomCode}. Check the code, or the room may be full.`
-          : `Can't reach the game server at ${serverUrl()}. Is it running? (pnpm dev:server)`,
-      );
+      // onAuth errors arrive as SDK ServerError code 525 with the server's message (server JOIN_ERRORS).
+      const e = err as { code?: number; message?: string };
+      const kind =
+        e.message === "Room is full" ? "full"
+        : e.message === "Room is locked" ? "locked"
+        : req.roomCode ? "notFound"
+        : "unreachable";
+      ui.showJoinError(kind, req.roomCode);
       return;
     } finally {
       joining = false;
@@ -108,10 +118,15 @@ export function startGame(appEl: HTMLElement, uiEl: HTMLElement): GameClient {
       room = null;
       myId = null;
       predictor = null;
+      sim?.dispose();
+      sim = null;
       touch?.setVisible(false);
-      ui.announce("Disconnected from the server. Refresh to rejoin.");
+      renderer.setModeVisuals(null);
+      // 4000 (CONSENTED) = kicked or join timeout: the UI already shows why (kick announce). Otherwise say so.
+      if (ui.screen !== "join") ui.showScreen("join"); // after a kick the UI is already there, with its message
+      if (code !== 4000) ui.showError("Disconnected from the server. Join again to keep playing.");
     });
-    send({ t: "join", name: req.name });
+    send({ t: "join", name: req.name, skin: ui.settings.skin });
   }
 
   async function ensurePredictor(me: PlayerState): Promise<void> {

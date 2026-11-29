@@ -98,7 +98,7 @@ Contracts: `shared/room.ts` (RoomSettings, sanitizeRoomSettings), `shared/skins.
 | N-6 | Room settings on the server: host-only, lobby-only, maxPlayers/lock in onAuth, kick, host start, profile, settings → flow.configure | Netcode | C contracts | socket tests for each | done |
 | M-11 | MatchFlow.configure (rounds, pool, selection vote/host/random, timeScale) + every mode honours timeScale | Modes | C contracts | tests per selection + per mode | done |
 | R-9 | Skins from parseSkin (palette colour + voxel accessories) + runtime setGraphics (quality, screen shake) | Rendering | C contracts | pure tests; demo shows accessories | done |
-| U-7 | Lobby room-settings editor (host) / read-only (others), kick, Start; settings panel (profile + graphics) in localStorage | UI | C contracts | happy-dom tests | todo |
-| A-4 | Client wiring: callbacks → messages, saved skin on join, graphics → renderer, locked/full errors | Architect | all above | two-tab browser check | todo |
+| U-7 | Lobby room-settings editor (host) / read-only (others), kick, Start; settings panel (profile + graphics) in localStorage | UI | C contracts | happy-dom tests | done |
+| A-4 | Client wiring: callbacks → messages, saved skin on join, graphics → renderer, locked/full errors | Architect | all above | two-tab browser check | done |
 
 Later: offline vs computers (deferred), knockout replay, daily challenges.
