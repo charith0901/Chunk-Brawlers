@@ -67,6 +67,8 @@ export function startGame(appEl: HTMLElement, uiEl: HTMLElement): GameClient {
   let predictor: Predictor | null = null;
   const meta = new Map<string, { name: string; skin: string }>();
   let joining = false;
+  /** Server's count of my placeable blocks (Builder Panic), fed to prediction. */
+  let myInventory: number | undefined;
 
   const ui = createUI(
     uiEl,
@@ -147,10 +149,13 @@ export function startGame(appEl: HTMLElement, uiEl: HTMLElement): GameClient {
         const hud = msg.data as ModeHudData;
         renderer.setModeVisuals(hud.visuals ?? null);
         // Builder Panic: the touch Build button shows only while you have blocks.
-        touch?.setInventory(myId ? hud.inventory?.[myId] : undefined);
+        myInventory = myId ? hud.inventory?.[myId] : undefined;
+        touch?.setInventory(myInventory);
+        if (myId && sim?.hasPlayer(myId)) sim.setInventory(myId, myInventory ?? 0);
         break;
       }
       case "roundStart":
+        myInventory = undefined;
         touch?.setInventory(undefined);
         break;
       case "roundEnd":
@@ -171,7 +176,7 @@ export function startGame(appEl: HTMLElement, uiEl: HTMLElement): GameClient {
         renderer.setPlayers(msg.players, myId);
         const me = myId ? msg.players.find((p) => p.id === myId) : undefined;
         if (me) {
-          if (predictor) predictor.reconcile(me, msg.ackSeq);
+          if (predictor) predictor.reconcile(me, msg.ackSeq, myInventory);
           else void ensurePredictor(me);
         }
         break;

@@ -78,8 +78,8 @@ Batch 2 (contracts: `InputFrame.place?`, optional ModeContext `blast/giveBlock/c
 
 | ID | Task | Owner | Depends | Done when | Status |
 |---|---|---|---|---|---|
-| G-5 | Sim API for modes: giveBlock, clearHolding, catchable block types (+ `caught` event), projectileEnd carries blockType + thrower | Gameplay | B2 contracts | tests incl. catch transfers holding | todo |
-| G-6 | Block placing: `place` input, per-player inventory, placement rules, `placed` event; prediction stays consistent | Gameplay | B2 contracts | pillar-up + bridge-out tests; inventory spent | todo |
+| G-5 | Sim API for modes: giveBlock, clearHolding, catchable block types (+ `caught` event), projectileEnd carries blockType + thrower | Gameplay | B2 contracts | tests incl. catch transfers holding | done |
+| G-6 | Block placing: `place` input, per-player inventory, placement rules, `placed` event; prediction stays consistent | Gameplay | B2 contracts | pillar-up + bridge-out tests; inventory spent | done |
 | M-8 | Hot Potato TNT (+ island): lit TNT, fuse in modeHud, catch/pass, explosion crater + elimination | Modes | B2 contracts | round plays to a winner in tests | todo |
 | M-9 | Bridge Rush (teams, + long bridge island): flags, captures, team placements | Modes | B2 contracts | capture → team point; teams tiers | todo |
 | M-10 | Builder Panic (+ island): inventory refills, rising lava (`hazardLevel`), below-lava eliminations | Modes | B2 contracts | lava rises; placements by survival | todo |
