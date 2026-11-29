@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BLOCK_DEFS, BlockType, CrackStage, CRUMBLE_MS, type IWorld } from "@cb/shared";
+import { BLOCK_DEFS, BlockType, CrackStage, CRUMBLE_MS, type IWorld, type ModeHudData } from "@cb/shared";
 import { makeSampleIsland } from "@cb/shared/mocks";
 import { LBS_DEFAULTS, LastBlockStanding, createLastBlockStanding } from "./modes/lastBlockStanding.js";
 import { FakeModeContext } from "./testing.js";
@@ -17,6 +17,7 @@ function scan(world: IWorld, pred: (d: number, t: BlockType, x: number, y: numbe
       }
   return n;
 }
+const ringOf = (h: Record<string, unknown> | undefined) => (h as ModeHudData).visuals!.ring!;
 const breakable = (t: BlockType) => Number.isFinite(BLOCK_DEFS[t].hitsToBreak);
 
 function start(n = 3): { ctx: FakeModeContext; mode: LastBlockStanding } {
@@ -41,7 +42,8 @@ describe("M-2 Last Block Standing: ring", () => {
     const { ctx, mode } = start();
     const before = scan(ctx.world, (_d, t) => breakable(t));
     expect(before).toBeGreaterThan(500);
-    expect(ctx.lastHud).toMatchObject({ ringActive: false, ringCenter: [cx, cz] });
+    expect(ctx.lastHud).toMatchObject({ visuals: { ring: { center: [cx, 6, cz] } }, status: expect.stringMatching(/30 s/) });
+    expect(ctx.lastHud).not.toHaveProperty("ringDelayMs");
 
     ctx.advance(mode, 29_900);
     expect(scan(ctx.world, (_d, t) => breakable(t))).toBe(before);
@@ -50,7 +52,7 @@ describe("M-2 Last Block Standing: ring", () => {
 
     ctx.advance(mode, 3_000);
     expect(ctx.announcements[1]).toMatch(/ring/i);
-    expect(ctx.lastHud).toMatchObject({ ringActive: true });
+    expect(ctx.lastHud).toMatchObject({ status: "Ring closing!" });
     expect(mode.crumbledCount).toBeGreaterThan(0);
     expect(scan(ctx.world, (_d, t) => breakable(t))).toBeLessThan(before);
   });
@@ -70,7 +72,7 @@ describe("M-2 Last Block Standing: ring", () => {
     // The warning band has cracked blocks.
     expect(scan(ctx.world, (d, _t, x, y, z) => d < r && ctx.world.getStage(x, y, z) === CrackStage.Cracked)).toBeGreaterThan(0);
     // HUD radius tracks the ring (quantised) and shrinks monotonically.
-    const radii = ctx.huds.map((h) => h.ringRadius as number);
+    const radii = ctx.huds.map((h) => ringOf(h).radius);
     expect(Math.abs(radii[radii.length - 1]! - r)).toBeLessThanOrEqual(0.25);
     for (let i = 1; i < radii.length; i++) expect(radii[i]!).toBeLessThanOrEqual(radii[i - 1]!);
   });
@@ -81,7 +83,8 @@ describe("M-2 Last Block Standing: ring", () => {
     expect(scan(ctx.world, (_d, t) => breakable(t))).toBe(0);
     expect(scan(ctx.world, (_d, t) => t === BlockType.Bedrock)).toBe(6); // the centre pillar
     expect(mode.ringEndMs + CRUMBLE_MS).toBeLessThan(mode.durationMs);
-    expect(ctx.lastHud?.ringRadius).toBe(0);
+    expect(ringOf(ctx.lastHud).radius).toBe(0);
+    expect(ctx.lastHud?.status).toBe("Last block standing!");
   });
 
   it("paces to custom timings", () => {

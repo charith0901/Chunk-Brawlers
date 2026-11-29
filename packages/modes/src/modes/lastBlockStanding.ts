@@ -14,8 +14,11 @@
  *             block standing). A timeout ties every survivor for first.
  * Placements: survivors first (tied), then the rest in reverse elimination order; players
  * eliminated on the same tick tie.
+ *
+ * modeHud (ModeHudData, M-6), sent only when the quantised radius or the status changes:
+ *   { visuals: { ring: { center: [x, y, z], radius } }, status }
  */
-import { BLOCK_DEFS, BlockType, type GameMode, type GameModeFactory, type IslandJson, type ModeContext } from "@cb/shared";
+import { BLOCK_DEFS, BlockType, type GameMode, type GameModeFactory, type IslandJson, type ModeContext, type ModeHudData } from "@cb/shared";
 import { makeSampleIsland } from "@cb/shared/mocks";
 import type { TieredGameMode } from "../types.js";
 
@@ -66,6 +69,8 @@ export class LastBlockStanding implements TieredGameMode {
   startRadius = 0;
   /** Top of the island box (y), for the ghost spectator position. */
   topY = 0;
+  /** Ring centre height for visuals.ring (the island's center marker y, else the box top). */
+  centerY = 0;
   /** Breakable blocks sorted by horizontal distance from the centre, farthest first (x,y,z triples). */
   private blocks: Int32Array = new Int32Array(0);
   private dists: Float64Array = new Float64Array(0);
@@ -77,7 +82,7 @@ export class LastBlockStanding implements TieredGameMode {
   private readonly out = new Set<string>();
   private maxAlive = 0;
   private lastHudRadius = NaN;
-  private lastHudActive = false;
+  private lastHudStatus = "";
   private announcedLead = false;
   private announcedStart = false;
 
@@ -118,6 +123,7 @@ export class LastBlockStanding implements TieredGameMode {
     this.center = c ? [c[0], c[2]] : [ox + sx / 2, oz + sz / 2];
     const [cx, cz] = this.center;
     this.topY = oy + sy;
+    this.centerY = c ? c[1] : this.topY;
 
     // Scan the island box once for breakable blocks.
     const found: Array<{ d: number; x: number; y: number; z: number }> = [];
@@ -150,7 +156,7 @@ export class LastBlockStanding implements TieredGameMode {
     this.out.clear();
     this.maxAlive = this.aliveCount(ctx);
     this.lastHudRadius = NaN;
-    this.lastHudActive = false;
+    this.lastHudStatus = "";
     this.announcedLead = false;
     this.announcedStart = false;
     this.pushHud(ctx, this.startRadius, false);
@@ -190,17 +196,20 @@ export class LastBlockStanding implements TieredGameMode {
   }
 
   private pushHud(ctx: ModeContext, r: number, active: boolean): void {
-    const q = Math.round(r / this.hudStep) * this.hudStep;
-    if (q === this.lastHudRadius && active === this.lastHudActive) return;
+    const q = Math.max(0, Math.round(r / this.hudStep) * this.hudStep);
+    const status = !active
+      ? `Brawl! The ring closes at ${Math.round(this.ringDelayMs / 1000)} s`
+      : q > 0
+        ? "Ring closing!"
+        : "Last block standing!";
+    if (q === this.lastHudRadius && status === this.lastHudStatus) return;
     this.lastHudRadius = q;
-    this.lastHudActive = active;
-    ctx.setHud({
-      ringRadius: q,
-      ringCenter: [this.center[0], this.center[1]],
-      ringActive: active,
-      ringDelayMs: this.ringDelayMs,
-      ringEndMs: this.ringEndMs,
-    });
+    this.lastHudStatus = status;
+    const hud: ModeHudData = {
+      visuals: { ring: { center: [this.center[0], this.centerY, this.center[1]], radius: q } },
+      status,
+    };
+    ctx.setHud(hud);
   }
 
   // ───────── players ─────────

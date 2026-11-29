@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { MATCH, TICK_MS, type GameMode, type ModeContext, type ServerMsg, type ServerMsgOf } from "@cb/shared";
+import { MATCH, TICK_MS, type GameMode, type ModeContext, type ModeHudData, type ServerMsg, type ServerMsgOf } from "@cb/shared";
 import { makeSampleIsland } from "@cb/shared/mocks";
 import { DEFAULT_COUNTDOWN_MS, MatchFlow } from "./MatchFlow.js";
+import { createDigDown } from "./modes/digDown.js";
+import { createKingOfTheHill } from "./modes/kingOfTheHill.js";
 import { LBS_ID, createLastBlockStanding } from "./modes/lastBlockStanding.js";
+import { createMeteorShower } from "./modes/meteorShower.js";
 import { MODE_REGISTRY, buildRegistry } from "./registry.js";
 import { FakeMatchHost } from "./testing.js";
 import type { FlowOutput, MatchFlowOptions } from "./types.js";
@@ -166,16 +169,26 @@ describe("M-1 MatchFlow: full match", () => {
 });
 
 describe("M-1 MatchFlow: voting", () => {
-  it("with only Last Block Standing registered, the vote offers just it", () => {
-    const h = harness(["p1", "p2"]);
-    expect(Object.keys(MODE_REGISTRY)).toEqual([LBS_ID]);
-    h.flow.start();
-    h.flush();
-    const opt = h.msgs("voteOptions")[0]!;
-    expect(opt.modeIds).toEqual([LBS_ID]);
-    expect(opt.modes).toEqual([{ id: LBS_ID, name: "Last Block Standing", description: expect.any(String) }]);
-    h.until("countdown"); // nobody voted: the only option wins on timeout
-    expect(h.msgs("roundStart")[0]).toMatchObject({ modeId: LBS_ID, modeName: "Last Block Standing", islandId: "sample" });
+  it("the default registry has the 4 modes; a vote offers 3 random distinct ones and loads the winner's island", () => {
+    expect(Object.keys(MODE_REGISTRY).sort()).toEqual(["dig-down", "king-of-the-hill", LBS_ID, "meteor-shower"]);
+    const seen = new Set<string>();
+    for (let seed = 1; seed <= 12; seed++) {
+      const h = harness(["p1", "p2"], { seed });
+      h.flow.start();
+      h.flush();
+      const opt = h.msgs("voteOptions")[0]!;
+      expect(opt.modeIds).toHaveLength(3);
+      expect(new Set(opt.modeIds).size).toBe(3);
+      expect(opt.modes!.map((m) => m.id)).toEqual(opt.modeIds);
+      for (const id of opt.modeIds) seen.add(id);
+      h.flow.vote("p1", opt.modeIds[1]!);
+      h.flow.vote("p2", opt.modeIds[1]!);
+      h.until("countdown");
+      const chosen = MODE_REGISTRY[opt.modeIds[1]!]!();
+      expect(h.msgs("roundStart")[0]).toMatchObject({ modeId: chosen.id, modeName: chosen.name, islandId: chosen.island().id });
+      expect(h.host.loads.at(-1)).toBe(chosen.island().id);
+    }
+    expect(seen.size).toBe(4);
   });
 
   it("breaks ties with the seeded RNG (deterministic per seed, varies across seeds)", () => {
@@ -224,8 +237,8 @@ describe("M-1 + M-2: Last Block Standing through MatchFlow", () => {
     expect(h.host.players.get("p2")!.status).toBe("ghost");
     // The ring crumbled the island and reported via modeHud.
     const huds = h.msgs("modeHud");
-    expect(huds.some((m) => m.data.ringActive === true)).toBe(true);
-    expect(huds.at(-1)!.data.ringRadius).toBe(0);
+    expect(huds.some((m) => m.data.status === "Ring closing!")).toBe(true);
+    expect((huds.at(-1)!.data as ModeHudData).visuals?.ring?.radius).toBe(0);
     expect(h.msgs("event").map((e) => e.event.kind)).toContain("announce");
   });
 
@@ -322,5 +335,95 @@ describe("M-1 MatchFlow: joins and leaves", () => {
       return JSON.stringify(h.log) + JSON.stringify(h.host.spawns);
     };
     expect(run()).toBe(run());
+  });
+});
+
+describe("M-6 ModeContext.emitEvent", () => {
+  it("comes out of drain() as a broadcast event in order; hazardWarning.impactAt is converted to epoch ms", () => {
+    let sent = false;
+    const mode = (): GameMode => ({
+      id: "ev",
+      name: "Ev",
+      description: "",
+      durationMs: 3_000,
+      island: () => ({ ...makeSampleIsland(), id: "isle-ev" }),
+      setup: () => {},
+      onTick: (ctx) => {
+        if (sent || ctx.elapsed < 1_000) return;
+        sent = true;
+        ctx.emitEvent!({ kind: "hazardWarning", id: 7, hazard: "meteor", pos: [1, 2, 3], radius: 2, impactAt: ctx.now + 2_000 });
+        ctx.announce("after");
+        ctx.emitEvent!({ kind: "hazardImpact", id: 7, hazard: "meteor", pos: [1, 2, 3], radius: 2 });
+      },
+      onPlayerFell: () => {},
+      isFinished: () => false,
+      getPlacements: () => [],
+    });
+    const h = harness(["p1"], { registry: buildRegistry([mode]), roundsPerMatch: 1 });
+    h.flow.start();
+    h.until("round");
+    let epochAtEmit = 0;
+    while (!sent) {
+      h.tick(TICK_MS);
+      epochAtEmit = h.now();
+    }
+    const evs = h.msgs("event").map((m) => m.event).filter((e) => e.kind !== "announce" || e.text === "after");
+    expect(evs.map((e) => e.kind)).toEqual(["hazardWarning", "announce", "hazardImpact"]);
+    const w = evs[0] as Extract<(typeof evs)[number], { kind: "hazardWarning" }>;
+    expect(w.impactAt).toBe(Math.round(epochAtEmit + 2_000));
+    expect(w).toMatchObject({ id: 7, hazard: "meteor", pos: [1, 2, 3], radius: 2 });
+    h.until("results");
+    expect(h.flow.context).toBeNull();
+  });
+});
+
+describe("M-3/M-4/M-5 through MatchFlow", () => {
+  it("Meteor Shower: warnings go out with epoch impactAt and the matching impact arrives at that time", () => {
+    const h = harness(["p1", "p2"], { registry: buildRegistry([() => createMeteorShower({ durationMs: 15_000 })]), roundsPerMatch: 1 });
+    h.flow.start();
+    h.until("round");
+    const impactSeenAt = new Map<number, number>();
+    for (let t = 0; t < 14_000; t += TICK_MS) {
+      const before = h.log.length;
+      h.tick(TICK_MS);
+      for (const o of h.log.slice(before))
+        if (o.kind === "broadcast" && o.msg.t === "event" && o.msg.event.kind === "hazardImpact") impactSeenAt.set(o.msg.event.id, h.now());
+    }
+    const warnings = h.msgs("event").flatMap((m) => (m.event.kind === "hazardWarning" ? [m.event] : []));
+    expect(warnings.length).toBeGreaterThan(3);
+    for (const w of warnings) {
+      const seen = impactSeenAt.get(w.id);
+      if (seen === undefined) continue;
+      expect(Math.abs(seen - w.impactAt)).toBeLessThanOrEqual(TICK_MS + 1);
+    }
+    expect(impactSeenAt.size).toBeGreaterThan(3);
+  });
+
+  it("King of the Hill: no eliminations, modeHud carries visuals.zone, placements by hill time", () => {
+    const h = harness(["p1", "p2"], { registry: buildRegistry([() => createKingOfTheHill({ durationMs: 5_000 })]), roundsPerMatch: 1 });
+    h.flow.start();
+    h.until("round");
+    const peak = h.host.players.get("p1")!;
+    peak.pos = [14, 13, 14];
+    h.flow.playerFell("p2");
+    h.until("results");
+    expect(h.host.players.get("p2")!.status).toBe("alive");
+    expect(h.msgs("roundEnd")[0]!.placements).toEqual(["p1", "p2"]);
+    const last = h.msgs("modeHud").at(-1)!.data as ModeHudData;
+    expect(last.visuals?.zone?.center).toEqual([14, 13, 14]);
+    expect(last.scoreLabel).toBe("Hill time");
+  });
+
+  it("Dig Down: a finisher wins and gets the 1st-place points", () => {
+    const h = harness(["p1", "p2"], { registry: buildRegistry([() => createDigDown()]), roundsPerMatch: 1 });
+    h.flow.start();
+    h.until("round");
+    const p = h.host.players.get("p2")!;
+    p.pos = [12, 0.5, 12];
+    h.tick(TICK_MS);
+    p.pos = [12, -0.5, 12];
+    h.until("results");
+    expect(h.msgs("roundEnd")[0]).toMatchObject({ placements: ["p2", "p1"], points: { p2: 10, p1: 7 } });
+    expect((h.msgs("modeHud").at(-1)!.data as ModeHudData).visuals?.goal).toEqual({ center: [12, -3, 12], radius: 3.5 });
   });
 });
