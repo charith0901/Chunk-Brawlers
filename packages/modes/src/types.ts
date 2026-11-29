@@ -1,7 +1,7 @@
 /**
  * Public types of the round manager (MatchFlow) and its host interface.
  */
-import type { GameMode, IWorld, IslandJson, MatchPhase, ModeContext, PlayerState, PlayerStatus, ServerMsg, Vec3 } from "@cb/shared";
+import type { BlockType, GameMode, IWorld, IslandJson, MatchPhase, ModeContext, PlayerState, PlayerStatus, ServerMsg, Vec3 } from "@cb/shared";
 
 /**
  * What MatchFlow needs from its owner (the server `Match` in N-4, or a test fake).
@@ -24,6 +24,25 @@ export interface MatchHost {
   teleport(playerId: string, pos: Vec3): void;
   /** Set a player's status ("ghost" on elimination, "spectating" for mid-round joiners). */
   setStatus(playerId: string, status: PlayerStatus): void;
+
+  // ───── Phase 4 batch 2 mode powers (all optional) ─────
+  // Each power the host provides shows up on the round's ModeContext under the same name (calls
+  // are dropped once the round is over); a missing one stays undefined there and modes degrade.
+  // When a round ends or is aborted MatchFlow calls setCatchable([]), and setInventory(id, 0) +
+  // clearHolding(id) for every present participant.
+
+  /** Knock back players near `pos` like an explosion, no block damage (ModeContext.blast). */
+  blast?(pos: [number, number, number], radius: number, opts?: { power?: number; byId?: string }): void;
+  /** Put a block in a player's hands, replacing what they hold (Hot Potato's lit TNT). */
+  giveBlock?(playerId: string, blockType: BlockType): void;
+  /** Empty a player's hands (drops a carried player, deletes a carried block). */
+  clearHolding?(playerId: string): void;
+  /** Placeable block count for a player (Builder Panic). 0 = can't place. The sim spends one per placement. */
+  setInventory?(playerId: string, count: number, blockType?: BlockType): void;
+  /** Current placeable count, as spent by the sim. */
+  getInventory?(playerId: string): number;
+  /** Thrown blocks of these types are caught by the player they hit instead of smashing. */
+  setCatchable?(blockTypes: readonly BlockType[]): void;
 }
 
 /**

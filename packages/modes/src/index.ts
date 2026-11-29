@@ -34,9 +34,24 @@ export {
   type MeteorShowerOptions,
 } from "./modes/meteorShower.js";
 export { DigDown, DIG_DEFAULTS, DIG_ID, createDigDown, digDown, type DigDownOptions } from "./modes/digDown.js";
+export { HotPotato, POTATO_DEFAULTS, POTATO_ID, createHotPotato, hotPotato, type HotPotatoOptions, type PotatoState } from "./modes/hotPotato.js";
+export {
+  BridgeRush,
+  BRIDGE_DEFAULTS,
+  BRIDGE_ID,
+  BRIDGE_TEAM_COLORS,
+  BRIDGE_TEAM_NAMES,
+  bridgeRush,
+  createBridgeRush,
+  type BridgeRushOptions,
+} from "./modes/bridgeRush.js";
+export { BuilderPanic, BUILDER_DEFAULTS, BUILDER_ID, builderPanic, createBuilderPanic, type BuilderPanicOptions } from "./modes/builderPanic.js";
 export { makeHillIsland, HILL_ISLAND_ID } from "./islands/hill.js";
 export { makeEmberFlatsIsland, EMBER_ISLAND_ID } from "./islands/emberFlats.js";
 export { makeLayerCakeIsland, CAKE_ISLAND_ID, DIG_GOAL } from "./islands/layerCake.js";
+export { makePotatoPitIsland, POTATO_ISLAND_ID } from "./islands/potatoPit.js";
+export { makeLongBridgeIsland, BRIDGE_ISLAND_ID, BRIDGE_FLAGS } from "./islands/longBridge.js";
+export { makeMagmaShelfIsland, MAGMA_ISLAND_ID } from "./islands/magmaShelf.js";
 export { validateIsland } from "./islands/validate.js";
 export { isTieredMode, type FlowOutput, type MatchFlowOptions, type MatchHost, type TieredGameMode } from "./types.js";
-export { FakeMatchHost, FakeModeContext, makePlayer } from "./testing.js";
+export { FakeMatchHost, FakeModeContext, FakePowers, makePlayer, type FakeBlast, type FakeOptions, type FakePowerCall } from "./testing.js";

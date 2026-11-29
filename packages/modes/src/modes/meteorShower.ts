@@ -14,10 +14,12 @@
  *   - Impact: every breakable block in a deep bowl under the impact point (|d| ≤ radius, vertical
  *     axis weighted ×0.5, so about 2·radius deep: most meteors punch through the 2-4 layer island) is hit with power 255 (Crumbling, gone after CRUMBLE_MS); the next
  *     block shell is hit with power 1 (cracked rim). Cause {kind:"mode"}.
- *   - Knockback: ModeContext has no impulse helper, so the meteor leaves a "hot core": the top
- *     block under the impact turns into TNT and is lit (power 255). It explodes CRUMBLE_MS later,
- *     exactly when the crater opens, and the server's normal explosion path (world explosions →
- *     sim.applyExplosion) blasts nearby players. Disable with `knockback: false`.
+ *   - Knockback (M-7): with ctx.blast the impact calls blast(impact pos, crater radius + 1.5) on
+ *     the impact tick (no block damage, no TNT). Fallback for hosts without blast: the meteor
+ *     leaves a "hot core": the top block under the impact turns into TNT and is lit (power 255).
+ *     It explodes CRUMBLE_MS later, exactly when the crater opens, and the server's normal
+ *     explosion path (world explosions → sim.applyExplosion) blasts nearby players.
+ *     Disable both with `knockback: false`.
  * Round: 120 s. Placements: survivors tie for first, then reverse elimination order.
  *
  * modeHud: { status, alive }   status: "Meteors incoming!" then "Meteor shower: level N/5".
@@ -72,6 +74,8 @@ export const METEOR_DEFAULTS = {
 const CRUMBLE_POWER = 255;
 /** < 1 stretches the crater downward: a meteor of radius R digs about 2R deep. */
 const VERTICAL_WEIGHT = 0.5;
+/** ctx.blast radius = crater radius + this. */
+const BLAST_EXTRA_RADIUS = 1.5;
 
 export interface Meteor {
   id: number;
@@ -224,6 +228,12 @@ export class MeteorShower implements TieredGameMode {
       }
     }
     if (!this.opts.knockback) return;
+    if (ctx.blast) {
+      // M-7: a real blast at the impact point, no TNT.
+      ctx.blast([px, py, pz], round2(R + BLAST_EXTRA_RADIUS));
+      return;
+    }
+    // Fallback for hosts without blast: the TNT "hot core".
     const bx = Math.floor(px), bz = Math.floor(pz);
     for (let y = Math.floor(py) - 1; y >= this.boxBottom; y--) {
       const t = world.getBlock(bx, y, bz);
