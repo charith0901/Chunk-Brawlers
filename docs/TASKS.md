@@ -53,7 +53,7 @@ Status: `todo` · `doing` · `review` · `done` · `blocked`. Owners update only
 | A-1 | client-app wiring: net + prediction + render + input + ui | Architect | N-4, R-4, I-2, U-3 | 2 browser tabs can brawl | done |
 | Q-1 | Bot clients (`@colyseus/sdk`), 8 bots random inputs | QA | N-3 | bots run 5 min headless | done |
 | Q-2 | Desync checker: every bot's world hash == server's | QA | Q-1 | **8 bots, 5 min, 0 desyncs** | done |
-| Q-3 | Bandwidth + tick-time report | QA | Q-1 | < 20 KB/s per client, tick < 8 ms | blocked (soak 25.7 KB/s vs 20; needs N-5) |
+| Q-3 | Bandwidth + tick-time report | QA | Q-1 | < 20 KB/s per client, tick < 8 ms | done (soak: 0 desyncs, 7.1 KB/s, tick p95 4.2 ms) |
 
 ## Phase 4: Expand (backlog)
 

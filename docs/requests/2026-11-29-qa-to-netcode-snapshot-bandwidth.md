@@ -1,7 +1,7 @@
 # Snapshots alone exceed the 20 KB/s per-client budget at 8 players
 - From: QA
 - To: Netcode (and Architect, if the fix changes `ServerMsg.snapshot` / `PlayerState` on the wire)
-- Status: open
+- Status: done (Architect, N-5, 2026-11-29): packed snapshots; soak 8 bots / 5 min = 7.10 KB/s per client (snapshot 5.57 KB/s, 285 B/msg), 0 desyncs, tick p95 4.18 ms.
 - Blocking: yes (Q-3's DONE WHEN "< 20 KB/s per client" fails at 8 players; desync and tick budgets pass)
 
 ## What I see
