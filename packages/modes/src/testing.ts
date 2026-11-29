@@ -3,7 +3,7 @@
  *  - FakeModeContext: drive one GameMode directly (setup / onTick / onPlayerFell) without MatchFlow.
  *  - FakeMatchHost:   the MatchHost a MatchFlow needs, standing in for the server's Match.
  */
-import { TICK_MS, type GameMode, type IslandJson, type ModeContext, type PlayerState, type PlayerStatus, type Vec3 } from "@cb/shared";
+import { TICK_MS, type GameEvent, type GameMode, type IslandJson, type ModeContext, type PlayerState, type PlayerStatus, type Vec3 } from "@cb/shared";
 import { createRng } from "@cb/shared";
 import { VoxelWorld } from "@cb/world";
 import type { MatchHost } from "./types.js";
@@ -35,6 +35,8 @@ export class FakeModeContext implements ModeContext {
   readonly teleports: Array<{ id: string; pos: [number, number, number] }> = [];
   readonly huds: Array<Record<string, unknown>> = [];
   readonly announcements: string[] = [];
+  /** Every ctx.emitEvent call, in order (timestamps stay in ModeContext.now time). */
+  readonly events: GameEvent[] = [];
   readonly scores = new Map<string, number>();
   endRequested = false;
 
@@ -72,6 +74,9 @@ export class FakeModeContext implements ModeContext {
   }
   setHud(data: Record<string, unknown>): void {
     this.huds.push({ ...data });
+  }
+  emitEvent(event: GameEvent): void {
+    this.events.push(event);
   }
   announce(text: string): void {
     this.announcements.push(text);

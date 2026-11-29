@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MATCH, TICK_MS, type GameMode, type ModeContext, type ServerMsg, type ServerMsgOf } from "@cb/shared";
+import { MATCH, TICK_MS, type GameMode, type ModeContext, type ModeHudData, type ServerMsg, type ServerMsgOf } from "@cb/shared";
 import { makeSampleIsland } from "@cb/shared/mocks";
 import { DEFAULT_COUNTDOWN_MS, MatchFlow } from "./MatchFlow.js";
 import { LBS_ID, createLastBlockStanding } from "./modes/lastBlockStanding.js";
@@ -224,8 +224,8 @@ describe("M-1 + M-2: Last Block Standing through MatchFlow", () => {
     expect(h.host.players.get("p2")!.status).toBe("ghost");
     // The ring crumbled the island and reported via modeHud.
     const huds = h.msgs("modeHud");
-    expect(huds.some((m) => m.data.ringActive === true)).toBe(true);
-    expect(huds.at(-1)!.data.ringRadius).toBe(0);
+    expect(huds.some((m) => m.data.status === "Ring closing!")).toBe(true);
+    expect((huds.at(-1)!.data as ModeHudData).visuals?.ring?.radius).toBe(0);
     expect(h.msgs("event").map((e) => e.event.kind)).toContain("announce");
   });
 
@@ -322,5 +322,44 @@ describe("M-1 MatchFlow: joins and leaves", () => {
       return JSON.stringify(h.log) + JSON.stringify(h.host.spawns);
     };
     expect(run()).toBe(run());
+  });
+});
+
+describe("M-6 ModeContext.emitEvent", () => {
+  it("comes out of drain() as a broadcast event in order; hazardWarning.impactAt is converted to epoch ms", () => {
+    let sent = false;
+    const mode = (): GameMode => ({
+      id: "ev",
+      name: "Ev",
+      description: "",
+      durationMs: 3_000,
+      island: () => ({ ...makeSampleIsland(), id: "isle-ev" }),
+      setup: () => {},
+      onTick: (ctx) => {
+        if (sent || ctx.elapsed < 1_000) return;
+        sent = true;
+        ctx.emitEvent!({ kind: "hazardWarning", id: 7, hazard: "meteor", pos: [1, 2, 3], radius: 2, impactAt: ctx.now + 2_000 });
+        ctx.announce("after");
+        ctx.emitEvent!({ kind: "hazardImpact", id: 7, hazard: "meteor", pos: [1, 2, 3], radius: 2 });
+      },
+      onPlayerFell: () => {},
+      isFinished: () => false,
+      getPlacements: () => [],
+    });
+    const h = harness(["p1"], { registry: buildRegistry([mode]), roundsPerMatch: 1 });
+    h.flow.start();
+    h.until("round");
+    let epochAtEmit = 0;
+    while (!sent) {
+      h.tick(TICK_MS);
+      epochAtEmit = h.now();
+    }
+    const evs = h.msgs("event").map((m) => m.event).filter((e) => e.kind !== "announce" || e.text === "after");
+    expect(evs.map((e) => e.kind)).toEqual(["hazardWarning", "announce", "hazardImpact"]);
+    const w = evs[0] as Extract<(typeof evs)[number], { kind: "hazardWarning" }>;
+    expect(w.impactAt).toBe(Math.round(epochAtEmit + 2_000));
+    expect(w).toMatchObject({ id: 7, hazard: "meteor", pos: [1, 2, 3], radius: 2 });
+    h.until("results");
+    expect(h.flow.context).toBeNull();
   });
 });

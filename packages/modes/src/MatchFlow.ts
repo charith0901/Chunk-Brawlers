@@ -9,10 +9,16 @@
  *
  * The owner drives it with `tick(dtMs)` and the event methods, applies side effects through
  * the injected `MatchHost`, and turns `drain()` outputs into ServerMsgs (most already are).
+ *
+ * ModeContext.emitEvent(event) comes out of drain() as {kind:"broadcast", msg:{t:"event", event}},
+ * in order with the other outputs. Time base: modes only know ModeContext.now (flow time), so a
+ * mode gives `hazardWarning.impactAt` in ModeContext.now ms and MatchFlow converts it to server
+ * epoch ms with its clock (impactAt + clock() - now) before it goes on the wire.
  */
 import {
   MATCH,
   createRng,
+  type GameEvent,
   type GameMode,
   type IslandJson,
   type MatchPhase,
@@ -77,6 +83,10 @@ class RoundContext implements ModeContext {
     if (!this.active) return;
     // Coalesced: one modeHud per tick at most, later keys win.
     this.pendingHud = Object.assign(this.pendingHud ?? {}, data);
+  }
+  emitEvent(event: GameEvent): void {
+    if (!this.active) return;
+    this.flow.emitModeEvent(event);
   }
   announce(text: string): void {
     if (!this.active) return;
@@ -298,6 +308,13 @@ export class MatchFlow {
         if (this.timerMs <= 0) this.resetToLobby(true);
         return;
     }
+  }
+
+  /** @internal used by RoundContext.emitEvent. Converts flow-time timestamps to epoch ms (see header). */
+  emitModeEvent(event: GameEvent): void {
+    let ev: GameEvent = event;
+    if (ev.kind === "hazardWarning") ev = { ...ev, impactAt: Math.round(ev.impactAt - this.timeMs + this.clock()) };
+    this.emit({ t: "event", event: ev });
   }
 
   /** @internal used by RoundContext.announce */
