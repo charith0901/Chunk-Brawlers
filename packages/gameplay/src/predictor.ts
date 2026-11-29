@@ -56,8 +56,10 @@ export class Predictor {
   /**
    * Rewind to the server's state for `ackSeq` (-1 = no input processed yet) and replay the
    * unacknowledged inputs. Returns the corrected predicted state.
+   * `inventory`: the server's placeable-block count (e.g. from modeHud `inventory`), if known. It
+   * overrides the predicted count before the replay, so the local count can't drift (G-6).
    */
-  reconcile(server: PlayerState, ackSeq: number): PlayerState {
+  reconcile(server: PlayerState, ackSeq: number, inventory?: number): PlayerState {
     const id = this.playerId;
     let base: PlayerSnapshot | undefined;
     let i = 0;
@@ -69,6 +71,7 @@ export class Predictor {
     this.history = [];
     if (base) this.sim.restoreSnapshot(id, base);
     this.sim.setState(id, server);
+    if (inventory !== undefined) this.sim.setInventory(id, inventory, this.sim.getInventoryType(id));
     for (const e of pending) this.predict(e.frame);
     return this.state;
   }

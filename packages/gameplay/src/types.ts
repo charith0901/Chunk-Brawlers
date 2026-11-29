@@ -10,7 +10,8 @@ export type GrabTarget =
   | { kind: "player"; playerId: string }
   | { kind: "block"; blockType: BlockType; pos: Vec3 };
 
-export type ReleaseReason = "escaped" | "timeout" | "hit" | "grabbed" | "removed" | "status" | "reset";
+/** `replaced`: a mode gave the carrier a block (giveBlock). `cleared`: a mode emptied their hands (clearHolding). */
+export type ReleaseReason = "escaped" | "timeout" | "hit" | "grabbed" | "removed" | "status" | "reset" | "replaced" | "cleared";
 
 export type SimEvent =
   /** A player was hit by a punch or a thrown block. `knockback` is the victim's new %. */
@@ -20,14 +21,24 @@ export type SimEvent =
   /** A block was hit by a player action. `deltas` are what `world.hit` returned (may be empty). */
   | { kind: "blockHit"; playerId: string; pos: Vec3; cause: HitCause; deltas: BlockDelta[] }
   | { kind: "grabbed"; playerId: string; target: GrabTarget }
-  /** `pos`/`vel` are the launch state, so clients can draw the arc of a thrown block. */
-  | { kind: "thrown"; playerId: string; target: GrabTarget; pos: Vec3; vel: Vec3 }
+  /**
+   * `pos`/`vel` are the launch state, so clients can draw the arc of a thrown block.
+   * `projectileId` is set for block throws: the id of the projectile that was just spawned.
+   */
+  | { kind: "thrown"; playerId: string; target: GrabTarget; pos: Vec3; vel: Vec3; projectileId?: number }
   /** A carried player got free (or was dropped). `playerId` is the carrier. */
   | { kind: "released"; playerId: string; targetId: string; reason: ReleaseReason }
   /** Ground pound landed at `pos` (feet). */
   | { kind: "pound"; playerId: string; pos: Vec3 }
-  /** Thrown block ended its flight (hit terrain, hit a player or fell out of the world). */
-  | { kind: "projectileEnd"; projectileId: number; pos: Vec3 }
+  /**
+   * Thrown block ended its flight (hit terrain, hit a player, was caught, or fell out / timed out).
+   * `caught` is true when a player caught it (a `caught` event is emitted just before this one).
+   */
+  | { kind: "projectileEnd"; projectileId: number; pos: Vec3; blockType: BlockType; throwerId: string; caught: boolean }
+  /** A catchable thrown block (setCatchable) hit `playerId`, who now holds it. No damage, no knockback. */
+  | { kind: "caught"; playerId: string; throwerId: string; blockType: BlockType; projectileId: number }
+  /** A player placed a block from their inventory (G-6). `pos` is the block cell. */
+  | { kind: "placed"; playerId: string; pos: Vec3; blockType: BlockType }
   /** Player dropped below FALL_Y. `byId` is the last attacker within the credit window. Emitted once per fall. */
   | { kind: "fell"; playerId: string; byId?: string; cause: KnockoutCause };
 
@@ -82,6 +93,12 @@ export interface PlayerMeta {
   prevPunch: boolean;
   prevGrab: boolean;
   prevDive: boolean;
+  prevPlace: boolean;
+  /** Placeable blocks left (G-6). 0 = can't place. */
+  inventory: number;
+  /** Block type placed from the inventory. */
+  inventoryType: BlockType;
+  placeCdMs: number;
 }
 
 /** Exact copy of a player's full sim state (public + hidden + current input). */
@@ -136,6 +153,12 @@ export const TUNING = {
   ghostSpeed: 8,
   /** Below FALL_Y - this, a fallen player is frozen (keeps numbers bounded). */
   freezeBelow: 40,
+  /** Thrower can't catch their own catchable block before it is this old. */
+  selfCatchMs: 150,
+  /** Min time between two placements. */
+  placeCooldownMs: 150,
+  /** Max distance from the player's reference point (feet + 0.5) to the nearest point of a placed cell. */
+  placeReach: 2,
   /** Gap kept between the player box and terrain by the move-and-slide sweeps. */
   skin: 0.01,
 } as const;

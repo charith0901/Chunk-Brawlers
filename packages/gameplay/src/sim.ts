@@ -8,7 +8,7 @@
  * KinematicCharacterController was evaluated and rejected: on block terrain it caught on seams
  * between chunk colliders (dead stops on flat ground) and sank into Voxels shapes.
  *
- * Step order: terrain sync → timers → actions (jump/dive/punch/grab/throw, mash-to-escape) →
+ * Step order: terrain sync → timers → actions (place/jump/dive/punch/grab/throw, mash-to-escape) →
  * separation → movement → carried players follow → thrown blocks → falls → anim.
  * The world itself is ticked by the owner (server: world.tick after sim.step).
  */
@@ -99,6 +99,10 @@ function newMeta(): PlayerMeta {
     prevPunch: false,
     prevGrab: false,
     prevDive: false,
+    prevPlace: false,
+    inventory: 0,
+    inventoryType: BlockType.Dirt,
+    placeCdMs: 0,
   };
 }
 
@@ -120,7 +124,9 @@ function cloneInput(f: InputFrame): InputFrame {
     x /= len;
     z /= len;
   }
-  return { seq: f.seq, move: [x, z], yaw: fin(f.yaw), jump: !!f.jump, punch: !!f.punch, grab: !!f.grab, dive: !!f.dive };
+  const out: InputFrame = { seq: f.seq, move: [x, z], yaw: fin(f.yaw), jump: !!f.jump, punch: !!f.punch, grab: !!f.grab, dive: !!f.dive };
+  if (f.place) out.place = true;
+  return out;
 }
 
 export function clonePlayerState(s: PlayerState): PlayerState {
@@ -171,6 +177,8 @@ export class Sim {
   private readonly recs = new Map<string, Rec>();
   private order: Rec[] = [];
   private projs: ProjRec[] = [];
+  /** Block types that are caught by the player they hit (setCatchable). */
+  private catchable = new Set<BlockType>();
   private nextProjId = 1;
   private timeMs = 0;
   private tickNum = 0;
@@ -322,6 +330,50 @@ export class Sim {
     this.rec(id).state.knockback = 0;
   }
 
+  // ───────── mode powers (G-5, G-6) ─────────
+
+  /**
+   * Put a block in a player's hands (Hot Potato's lit TNT). Whatever they held before is let go
+   * first: a carried player is released, a held block drops (authoritative: as a projectile).
+   */
+  giveBlock(id: string, blockType: BlockType): void {
+    const r = this.rec(id);
+    this.dropHeld(r, "replaced");
+    r.state.holding = { kind: "block", blockType };
+  }
+
+  /** Empty a player's hands: a carried player is released, a held block is deleted (not dropped). */
+  clearHolding(id: string): void {
+    const r = this.rec(id);
+    if (r.state.holding.kind === "block") r.state.holding = { kind: "none" };
+    else this.dropHeld(r, "cleared");
+  }
+
+  /**
+   * Thrown blocks of these types are caught by the player they hit: no damage, no knockback, the
+   * catcher now holds it and a `caught` event is emitted. Replaces the previous set ([] = none).
+   */
+  setCatchable(blockTypes: readonly BlockType[]): void {
+    this.catchable = new Set(blockTypes);
+  }
+
+  /** Placeable blocks a player has (G-6). Negative/non-finite counts become 0. Part of the snapshot. */
+  setInventory(id: string, count: number, blockType: BlockType = BlockType.Dirt): void {
+    const m = this.rec(id).meta;
+    m.inventory = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
+    m.inventoryType = blockType;
+  }
+
+  /** Placeable blocks left, as spent by this sim. */
+  getInventory(id: string): number {
+    return this.rec(id).meta.inventory;
+  }
+
+  /** Block type a player places from their inventory. */
+  getInventoryType(id: string): BlockType {
+    return this.rec(id).meta.inventoryType;
+  }
+
   /** Rebuild all terrain colliders. Call after world.loadIsland (it emits no deltas). */
   rebuildTerrain(): void {
     this.terrain.rebuildAll();
@@ -333,23 +385,34 @@ export class Sim {
    * Returns the blastHit events (they are not part of step()'s result).
    */
   applyExplosion(ex: ExplosionEvent): SimEvent[] {
+    const byId = ex.cause.kind === "explosion" ? ex.cause.sourcePlayerId : "playerId" in ex.cause ? ex.cause.playerId : undefined;
+    return this.blast(ex.pos, ex.radius, { byId });
+  }
+
+  /**
+   * Knock back players near `pos` like an explosion, without touching blocks (ModeContext.blast).
+   * `power` multiplies the knockback force (default 1 = a TNT explosion). `byId` credits falls.
+   * Authoritative only. Returns the blastHit events (they are not part of step()'s result).
+   */
+  blast(pos: Vec3, radius: number, opts: { power?: number; byId?: string | undefined } = {}): SimEvent[] {
     const out: SimEvent[] = [];
     if (!this.authoritative) return out;
-    const byId = ex.cause.kind === "explosion" ? ex.cause.sourcePlayerId : "playerId" in ex.cause ? ex.cause.playerId : undefined;
-    const reach = ex.radius + 1.5;
+    const byId = opts.byId;
+    const power = opts.power ?? 1;
+    const reach = radius + 1.5;
     for (const r of this.order) {
       if (!this.targetable(r)) continue;
       const s = r.state;
-      const dx = s.pos[0] - ex.pos[0];
-      const dy = s.pos[1] + HALF_HEIGHT - ex.pos[1];
-      const dz = s.pos[2] - ex.pos[2];
+      const dx = s.pos[0] - pos[0];
+      const dy = s.pos[1] + HALF_HEIGHT - pos[1];
+      const dz = s.pos[2] - pos[2];
       const d = Math.hypot(dx, dy, dz);
       if (d > reach) continue;
       const h = Math.hypot(dx, dz);
       const dirX = h > 1e-6 ? dx / h : 0;
       const dirZ = h > 1e-6 ? dz / h : 0;
       const falloff = 1 - d / reach;
-      const force = (TUNING.explosionBase + s.knockback * COMBAT.knockbackScaling) * (0.5 + 0.5 * falloff);
+      const force = (TUNING.explosionBase + s.knockback * COMBAT.knockbackScaling) * (0.5 + 0.5 * falloff) * power;
       this.knock(r, dirX, dirZ, force, TUNING.explosionDamagePercent, byId ?? null, "explosion");
       const ev: SimEvent = { kind: "blastHit", targetId: r.id, force, knockback: s.knockback };
       if (byId) ev.byId = byId;
@@ -414,6 +477,7 @@ export class Sim {
     m.diveMs = Math.max(0, m.diveMs - dtMs);
     m.stunMs = Math.max(0, m.stunMs - dtMs);
     m.actionMs = Math.max(0, m.actionMs - dtMs);
+    m.placeCdMs = Math.max(0, m.placeCdMs - dtMs);
     if (r.state.heldBy) m.heldMs += dtMs;
   }
 
@@ -427,6 +491,9 @@ export class Sim {
     const punchEdge = inp.punch && !m.prevPunch;
     const grabEdge = inp.grab && !m.prevGrab;
     const diveEdge = inp.dive && !m.prevDive;
+    const place = !!inp.place;
+    const placeEdge = place && !m.prevPlace;
+    m.prevPlace = place;
     m.prevJump = inp.jump;
     m.prevPunch = inp.punch;
     m.prevGrab = inp.grab;
@@ -448,6 +515,8 @@ export class Sim {
     if (m.stunMs > 0) return;
 
     if (!m.pounding && m.diveMs <= 0) s.yaw = wrapAngle(inp.yaw);
+
+    if (placeEdge && m.inventory > 0 && m.placeCdMs <= 0) this.place(r);
 
     if (jumpEdge && !m.pounding) this.jump(r);
 
@@ -633,6 +702,86 @@ export class Sim {
     }
   }
 
+  // ───────── internals: block placing (G-6) ─────────
+
+  /**
+   * Place one inventory block (rising edge of `input.place`, inventory > 0, off cooldown).
+   * Airborne: the cell directly under the feet (pillar up). Grounded, first valid of:
+   *   1. bridge: the cell one below the feet in the player's own column, then in the next column
+   *      ahead, if it is air (extends the floor out over an edge);
+   *   2. front: the first column ahead whose feet-level cell is clear of the player's body;
+   *   3. stairs: the cell above that one.
+   * "Ahead" is the dominant axis of the facing (yaw), so bridges and stairs run straight.
+   * A cell is valid if it is air, inside no alive player's box and within TUNING.placeReach.
+   * The non-authoritative sim runs the same rules and spends the same inventory, but never
+   * writes the world; reconciliation corrects any misprediction.
+   */
+  private place(r: Rec): void {
+    const cell = this.findPlaceCell(r);
+    if (!cell) return;
+    const m = r.meta;
+    m.inventory--;
+    m.placeCdMs = TUNING.placeCooldownMs;
+    if (!this.authoritative) return;
+    const blockType = m.inventoryType;
+    this.world.setBlock(cell[0], cell[1], cell[2], blockType);
+    // Rebuild the touched chunk's collider now, so nobody falls through the fresh block this tick.
+    this.terrain.sync();
+    this.emit({ kind: "placed", playerId: r.id, pos: cell, blockType });
+  }
+
+  private findPlaceCell(r: Rec): Vec3 | null {
+    const s = r.state;
+    const px = s.pos[0], py = s.pos[1], pz = s.pos[2];
+    const cx = Math.floor(px), cz = Math.floor(pz);
+    if (!s.grounded) {
+      const c: Vec3 = [cx, Math.floor(py) - 1, cz];
+      return this.canPlace(r, c) ? c : null;
+    }
+    const fy = Math.floor(py + 1e-3);
+    const fx = -Math.sin(s.yaw);
+    const fz = -Math.cos(s.yaw);
+    const ax = Math.abs(fx) >= Math.abs(fz);
+    const dx = ax ? Math.sign(fx) || 1 : 0;
+    const dz = ax ? 0 : Math.sign(fz) || 1;
+    // 1. Bridge out over an edge.
+    const own: Vec3 = [cx, fy - 1, cz];
+    if (this.canPlace(r, own)) return own;
+    const next: Vec3 = [cx + dx, fy - 1, cz + dz];
+    if (this.canPlace(r, next)) return next;
+    // 2. Front at feet level: the column after the one the body's front face is in.
+    const R = PHYSICS.playerRadius;
+    const faceX = Math.floor(px + dx * R), faceZ = Math.floor(pz + dz * R);
+    const front: Vec3 = [faceX + dx, fy, faceZ + dz];
+    if (this.canPlace(r, front)) return front;
+    // 3. Stairs: on top of the front cell.
+    const above: Vec3 = [front[0], fy + 1, front[2]];
+    if (this.canPlace(r, above)) return above;
+    return null;
+  }
+
+  private canPlace(r: Rec, c: Vec3): boolean {
+    const [x, y, z] = c;
+    if (this.world.getBlock(x, y, z) !== BlockType.Air) return false;
+    // Reach: from feet + 0.5 to the nearest point of the cell.
+    const s = r.state;
+    const ox = s.pos[0], oy = s.pos[1] + 0.5, oz = s.pos[2];
+    const nx = Math.max(x, Math.min(ox, x + 1)) - ox;
+    const ny = Math.max(y, Math.min(oy, y + 1)) - oy;
+    const nz = Math.max(z, Math.min(oz, z + 1)) - oz;
+    if (Math.hypot(nx, ny, nz) > TUNING.placeReach) return false;
+    const R = PHYSICS.playerRadius;
+    const e = 1e-4;
+    for (const o of this.order) {
+      const t = o.state;
+      if (t.status !== "alive") continue;
+      if (t.pos[0] + R > x + e && t.pos[0] - R < x + 1 - e &&
+          t.pos[2] + R > z + e && t.pos[2] - R < z + 1 - e &&
+          t.pos[1] + PHYSICS.playerHeight > y + e && t.pos[1] < y + 1 - e) return false;
+    }
+    return true;
+  }
+
   // ───────── internals: grab & throw ─────────
 
   private grab(r: Rec): void {
@@ -713,6 +862,7 @@ export class Sim {
     const h = s.holding;
     let target: GrabTarget;
     let pos: Vec3;
+    let projectileId: number | undefined;
     if (h.kind === "player") {
       const o = this.recs.get(h.playerId);
       s.holding = { kind: "none" };
@@ -739,16 +889,20 @@ export class Sim {
     } else if (h.kind === "block") {
       const off = PHYSICS.playerRadius + TUNING.projectileRadius + 0.1;
       pos = [s.pos[0] + fx * off, s.pos[1] + 1.0, s.pos[2] + fz * off];
-      this.spawnProjectile(h.blockType, r.id, pos, vel);
+      projectileId = this.spawnProjectile(h.blockType, r.id, pos, vel);
       s.holding = { kind: "none" };
       target = { kind: "block", blockType: h.blockType, pos };
     } else return;
     this.setAction(r.meta, "throw", TUNING.throwAnimMs);
-    this.emit({ kind: "thrown", playerId: r.id, target, pos: [...pos], vel: [...vel] });
+    const ev: SimEvent = { kind: "thrown", playerId: r.id, target, pos: [...pos], vel: [...vel] };
+    if (projectileId !== undefined) ev.projectileId = projectileId;
+    this.emit(ev);
   }
 
-  private spawnProjectile(blockType: BlockType, throwerId: string, pos: Vec3, vel: Vec3): void {
-    this.projs.push({ id: this.nextProjId++, blockType, throwerId, pos: [pos[0], pos[1], pos[2]], vel: [vel[0], vel[1], vel[2]], ageMs: 0 });
+  private spawnProjectile(blockType: BlockType, throwerId: string, pos: Vec3, vel: Vec3): number {
+    const id = this.nextProjId++;
+    this.projs.push({ id, blockType, throwerId, pos: [pos[0], pos[1], pos[2]], vel: [vel[0], vel[1], vel[2]], ageMs: 0 });
+    return id;
   }
 
   /** Let go of whatever `r` is holding (a held block drops as a projectile). */
@@ -972,6 +1126,15 @@ export class Sim {
         const f = i / n;
         const qx = sx + (ex - sx) * f, qy = sy + (ey - sy) * f, qz = sz + (ez - sz) * f;
         const victim = this.projectileVictim(p, qx, qy, qz);
+        if (victim && this.catchable.has(p.blockType)) {
+          this.dropHeld(victim, "replaced");
+          victim.state.holding = { kind: "block", blockType: p.blockType };
+          this.setAction(victim.meta, "grab", TUNING.grabAnimMs);
+          this.emit({ kind: "caught", playerId: victim.id, throwerId: p.throwerId, blockType: p.blockType, projectileId: p.id });
+          this.endProjectile(p, qx, qy, qz, true);
+          ended = true;
+          break;
+        }
         if (victim) {
           const t = victim.state;
           const hv = Math.hypot(p.vel[0], p.vel[2]);
@@ -1008,8 +1171,10 @@ export class Sim {
 
   private projectileVictim(p: ProjRec, x: number, y: number, z: number): Rec | null {
     const rr = PHYSICS.playerRadius + TUNING.projectileRadius;
+    // Catchable blocks can come back to their thrower (after a moment); others never hit the thrower.
+    const selfOk = p.ageMs > TUNING.selfCatchMs && this.catchable.has(p.blockType);
     for (const o of this.order) {
-      if (o.id === p.throwerId || !this.targetable(o)) continue;
+      if ((o.id === p.throwerId && !selfOk) || !this.targetable(o)) continue;
       const t = o.state;
       if (y < t.pos[1] - TUNING.projectileRadius || y > t.pos[1] + PHYSICS.playerHeight + TUNING.projectileRadius) continue;
       if (Math.hypot(x - t.pos[0], z - t.pos[2]) <= rr) return o;
@@ -1017,8 +1182,8 @@ export class Sim {
     return null;
   }
 
-  private endProjectile(p: ProjRec, x: number, y: number, z: number): void {
-    this.emit({ kind: "projectileEnd", projectileId: p.id, pos: [x, y, z] });
+  private endProjectile(p: ProjRec, x: number, y: number, z: number, caught = false): void {
+    this.emit({ kind: "projectileEnd", projectileId: p.id, pos: [x, y, z], blockType: p.blockType, throwerId: p.throwerId, caught });
   }
 
   // ───────── internals: falls & anim ─────────
