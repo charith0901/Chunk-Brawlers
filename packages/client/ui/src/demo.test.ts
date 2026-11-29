@@ -19,7 +19,7 @@ describe("runDemo", () => {
       vi.advanceTimersByTime(1000);
       seen.push(demo.ui.screen);
     }
-    expect(seen).toEqual(["join", "lobby", "lobby", "vote", "hud", "results", "matchEnd", "join"]);
+    expect(seen).toEqual(["join", "lobby", "lobby", "vote", "hud", "hud", "hud", "hud", "results", "matchEnd", "join"]);
     demo.stop();
     expect(root.children).toHaveLength(0);
     expect(vi.getTimerCount()).toBe(0);
@@ -32,8 +32,40 @@ describe("runDemo", () => {
     vi.advanceTimersByTime(2_000);
     expect(root.querySelector("[data-cb=knockback]")!.textContent).toMatch(/^\d+%$/);
     expect(root.querySelector("[data-cb=killfeed]")!.children.length).toBeGreaterThan(0);
-    expect(root.querySelector("[data-cb=modehud]")!.children.length).toBe(1);
+    expect(root.querySelector("[data-cb=status]")!.textContent).toMatch(/Ring/);
     demo.stop();
+  });
+
+  it("cycles the four Phase 4 mode HUD shapes", () => {
+    const root = document.createElement("div");
+    const demo = runDemo(root, { autoAdvance: false, ui: { storage: null } });
+    while (demo.ui.screen !== "hud") demo.next();
+    const q = (sel: string) => root.querySelector<HTMLElement>(sel)!;
+    const seen: string[] = [];
+    for (let k = 0; k < 4; k++) {
+      vi.advanceTimersByTime(1_500);
+      seen.push(demo.ui.state.round!.modeId);
+      const board = q("[data-cb=scoreboard]");
+      const step = demo.stepNames[demo.step]!;
+      expect(step).toContain(demo.ui.state.round!.modeId);
+      expect(q("[data-cb=status]").hidden).toBe(false);
+      if (k === 1) {
+        expect(board.hidden).toBe(false);
+        expect(q("[data-cb=score-target]").textContent).toBe("to 30");
+      }
+      if (k === 2) expect(board.querySelector("[data-player=p1].cb-me")).not.toBeNull();
+      if (k === 3) {
+        vi.advanceTimersByTime(300);
+        const hazard = q("[data-cb=hazard]");
+        expect(hazard.hidden).toBe(false);
+        expect(hazard.textContent).toContain("incoming!");
+      }
+      demo.next();
+    }
+    expect(seen).toEqual(["last-block-standing", "king-of-the-hill", "dig-down", "meteor-shower"]);
+    expect(demo.ui.screen).toBe("results");
+    demo.stop();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("echoes interactions like a fake server", () => {

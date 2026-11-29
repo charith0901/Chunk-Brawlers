@@ -88,29 +88,15 @@ describe("HudScreen (U-3)", () => {
     expect(t.$("[data-cb=killfeed]")!.children).toHaveLength(0);
   });
 
-  it("renders modeHud data as a key/value panel with player names", () => {
-    const t = inRound(0);
-    t.ui.handleServerMsg({ t: "modeHud", data: { ringRadius: 12.25, kingId: "p3", scores: { p0: 4, p1: 2 }, overtime: true } });
-    const panel = t.$("[data-cb=modehud]")!;
-    const dts = [...panel.querySelectorAll(":scope > dl > dt")].map((d) => d.textContent);
-    expect(dts).toEqual(["Ring Radius", "King Id", "Scores", "Overtime"]);
-    const dds = [...panel.querySelectorAll(":scope > dl > dd")].map((d) => d.textContent);
-    expect(dds[0]).toBe("12.3");
-    expect(dds[1]).toBe("Pebble");
-    expect(dds[2]).toBe("Toast4Blocky2");
-    expect(dds[3]).toBe("yes");
-    t.ui.handleServerMsg({ t: "modeHud", data: {} });
-    expect(panel.children).toHaveLength(0);
-  });
-
   it("resets per-round state on a new roundStart", () => {
     const t = inRound(0);
     t.ui.handleServerMsg(snapshotWithKb(120));
-    t.ui.handleServerMsg({ t: "modeHud", data: { a: 1 } });
+    t.ui.handleServerMsg({ t: "modeHud", data: { status: "Hi", scores: { p0: 1 } } });
     t.ui.handleServerMsg({ t: "event", event: { kind: "knockout", victimId: "p2", cause: "fall" } });
     t.ui.handleServerMsg({ t: "roundStart", modeId: "dig-down", islandId: "x", startsAt: t.now(), endsAt: t.now() + 60_000 });
     expect(t.$("[data-cb=knockback]")!.textContent).toBe("0%");
-    expect(t.$("[data-cb=modehud]")!.children).toHaveLength(0);
+    expect(t.$("[data-cb=status]")!.hidden).toBe(true);
+    expect(t.$("[data-cb=scoreboard]")!.hidden).toBe(true);
     expect(t.$("[data-cb=killfeed]")!.children).toHaveLength(0);
     expect(t.$("[data-cb=mode]")!.textContent).toBe("Dig Down");
   });

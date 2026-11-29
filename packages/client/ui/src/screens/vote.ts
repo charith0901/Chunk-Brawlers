@@ -2,7 +2,7 @@
 import type { ServerMsg } from "@cb/shared";
 import type { Screen, UIContext } from "../context.js";
 import { h, setChildren, setText } from "../dom.js";
-import { modeDescription, modeName, secondsLeft } from "../format.js";
+import { secondsLeft } from "../format.js";
 
 export const TIMER_INTERVAL_MS = 200;
 
@@ -61,8 +61,8 @@ export class VoteScreen implements Screen {
           "button",
           { class: "cb-mode-card", attrs: { type: "button", "data-mode": id }, on: { click: () => this.vote(id) } },
           [
-            h("div", { class: "cb-mode-name", text: modeName(id) }),
-            h("div", { class: "cb-mode-desc", text: modeDescription(id) }),
+            h("div", { class: "cb-mode-name", text: this.ctx.modeName(id) }),
+            h("div", { class: "cb-mode-desc", text: this.ctx.modeDescription(id) }),
             votes,
             h("div", { class: "cb-vote-bar" }, [bar]),
           ],

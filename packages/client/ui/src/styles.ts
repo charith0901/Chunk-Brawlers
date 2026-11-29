@@ -15,6 +15,14 @@ export const CSS = `
   --cb-tnt: #ff5a5f;
   --cb-grape: #9b5de5;
   --cb-shadow: 0 6px 0 rgba(43, 33, 64, 0.35);
+  /* Safe-area insets (notches, home bar). env() is 0 unless the page sets viewport-fit=cover. */
+  --cb-safe-t: max(12px, env(safe-area-inset-top, 0px));
+  --cb-safe-r: max(12px, env(safe-area-inset-right, 0px));
+  --cb-safe-b: max(12px, env(safe-area-inset-bottom, 0px));
+  --cb-safe-l: max(12px, env(safe-area-inset-left, 0px));
+  /* Touch-control zones (client-input I-3): joystick bottom-left, buttons bottom-right, each 40% x 45%. */
+  --cb-touch-zone-w: 40%;
+  --cb-touch-zone-h: 45%;
   position: absolute; inset: 0; overflow: hidden;
   pointer-events: none; user-select: none;
   font-family: "Nunito", "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
@@ -23,14 +31,19 @@ export const CSS = `
 }
 .cb-ui * { box-sizing: border-box; }
 .cb-interactive { pointer-events: auto; }
+.cb-ui [hidden] { display: none !important; }
 .cb-ui input, .cb-ui button { font: inherit; color: inherit; }
 
-.cb-screen { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px; }
+.cb-screen { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  padding: max(16px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px))
+    max(16px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); }
 .cb-backdrop { background: radial-gradient(circle at 50% 30%, rgba(76, 201, 240, 0.55), rgba(43, 33, 64, 0.55)); }
 
 .cb-card {
   background: var(--cb-paper); border: 4px solid var(--cb-ink); border-radius: 20px;
   box-shadow: var(--cb-shadow); padding: 20px 24px; max-width: 100%;
+  /* Never taller than the screen: short (landscape phone) screens scroll inside the card. */
+  max-height: 100%; overflow-y: auto; overscroll-behavior: contain;
 }
 .cb-title { margin: 0 0 12px; font-size: 40px; line-height: 1; letter-spacing: 1px; text-align: center;
   color: var(--cb-sun); -webkit-text-stroke: 2px var(--cb-ink); text-shadow: 0 4px 0 var(--cb-ink); }
@@ -58,11 +71,11 @@ export const CSS = `
 .cb-status { min-height: 1.2em; font-size: 14px; margin: 8px 0 0; }
 
 /* Join */
-.cb-join .cb-card { width: 420px; }
+.cb-join .cb-card { width: min(420px, 100%); }
 
 /* Lobby: docked side panel so players can brawl on the hub island behind it. */
 .cb-lobby { justify-content: flex-end; align-items: flex-start; }
-.cb-lobby .cb-card { width: 340px; max-height: calc(100% - 32px); overflow: auto; }
+.cb-lobby .cb-card { width: min(340px, 100%); }
 .cb-round { font-size: 16px; text-align: center; margin-bottom: 8px; }
 .cb-players { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .cb-player { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border: 3px solid var(--cb-ink);
@@ -81,7 +94,9 @@ export const CSS = `
 .cb-ready-btn.cb-is-ready { background: var(--cb-grass); }
 
 /* Vote */
-.cb-vote { flex-direction: column; gap: 16px; }
+.cb-vote { flex-direction: column; gap: 16px; justify-content: safe center; }
+.cb-vote > * { flex: none; max-width: 100%; }
+.cb-vote > .cb-vote-cards { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 8px 4px; }
 .cb-vote-timer { font-size: 56px; color: #fff; -webkit-text-stroke: 3px var(--cb-ink); text-shadow: 0 5px 0 var(--cb-ink); }
 .cb-vote-cards { display: flex; gap: 16px; flex-wrap: wrap; justify-content: center; }
 .cb-mode-card { cursor: pointer; width: 220px; min-height: 180px; display: flex; flex-direction: column; gap: 8px; text-align: left;
@@ -98,23 +113,50 @@ export const CSS = `
 .cb-vote-bar { height: 10px; border-radius: 6px; border: 2px solid var(--cb-ink); background: #fff; overflow: hidden; }
 .cb-vote-bar > div { height: 100%; background: var(--cb-grass); transition: width 200ms ease; }
 
-/* HUD */
+/* HUD (pointer layout): .cb-hud-band is display:contents, each part is pinned to a corner.
+   data-zone on each part names the corner; the touch layout below re-flows the same parts. */
 .cb-hud { display: block; padding: 0; }
-.cb-hud-top { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); text-align: center; }
+.cb-hud-band { display: contents; }
+.cb-hud-top { position: absolute; top: var(--cb-safe-t); left: 50%; transform: translateX(-50%); text-align: center;
+  display: flex; flex-direction: column; align-items: center; gap: 4px; max-width: min(520px, 44%); }
+.cb-hud-status { font-size: 18px; font-weight: 900; color: #fff; -webkit-text-stroke: 1px var(--cb-ink);
+  text-shadow: 0 2px 0 var(--cb-ink); line-height: 1.15; }
+.cb-hud-highlight { font-size: 15px; background: rgba(255, 250, 240, 0.92); border: 3px solid var(--cb-ink); border-radius: 999px;
+  padding: 2px 12px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cb-hud-highlight.cb-me { background: var(--cb-sun); }
+.cb-hud-highlight .cb-crown { font-size: 16px; }
+.cb-hud-hazard { font-size: 13px; color: #fff; background: rgba(255, 90, 95, 0.85); border: 2px solid var(--cb-ink);
+  border-radius: 999px; padding: 1px 10px; animation: cb-pulse 0.8s ease-in-out infinite; }
+.cb-scoreboard { position: absolute; top: var(--cb-safe-t); left: var(--cb-safe-l); width: 200px; max-width: 30%;
+  background: rgba(255, 250, 240, 0.9); border: 3px solid var(--cb-ink); border-radius: 14px; padding: 6px 10px; font-size: 14px; }
+.cb-score-head { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; text-transform: uppercase;
+  letter-spacing: 0.5px; opacity: 0.8; margin-bottom: 2px; }
+.cb-score-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.cb-score-row { display: grid; grid-template-columns: 1.4em minmax(0, 1fr) auto; column-gap: 6px; align-items: center;
+  padding: 1px 4px; border-radius: 6px; }
+.cb-score-row.cb-me { background: #d9f6ff; outline: 2px solid var(--cb-sky); }
+.cb-score-row.cb-score-gap { margin-top: 3px; border-top: 2px dashed rgba(43, 33, 64, 0.35); }
+.cb-score-rank { opacity: 0.6; font-size: 12px; }
+.cb-score-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cb-score-value { font-variant-numeric: tabular-nums; }
+.cb-score-bar { grid-column: 1 / -1; height: 5px; border-radius: 3px; background: rgba(43, 33, 64, 0.15); overflow: hidden; }
+.cb-score-bar > div { height: 100%; background: var(--cb-grass); transition: width 200ms ease; }
+.cb-scoreboard .cb-crown { font-size: 14px; }
 .cb-hud-mode { font-size: 16px; color: #fff; -webkit-text-stroke: 1px var(--cb-ink); text-shadow: 0 2px 0 var(--cb-ink); }
 .cb-hud-timer { font-size: 44px; color: #fff; -webkit-text-stroke: 2px var(--cb-ink); text-shadow: 0 4px 0 var(--cb-ink); }
 .cb-hud-timer.cb-low { color: var(--cb-tnt); }
 .cb-hud-countdown { position: absolute; top: 35%; left: 0; right: 0; text-align: center; font-size: 120px; color: var(--cb-sun);
   -webkit-text-stroke: 4px var(--cb-ink); text-shadow: 0 8px 0 var(--cb-ink); }
-.cb-hud-kb { position: absolute; left: 24px; bottom: 20px; }
+.cb-hud-kb { position: absolute; left: calc(var(--cb-safe-l) + 12px); bottom: calc(var(--cb-safe-b) + 8px); }
 .cb-hud-kb-label { font-size: 14px; color: #fff; -webkit-text-stroke: 1px var(--cb-ink); }
 .cb-hud-kb-value { font-size: 72px; line-height: 1; -webkit-text-stroke: 3px var(--cb-ink); text-shadow: 0 6px 0 var(--cb-ink);
   transition: color 150ms ease; }
 .cb-hud-kb-value.cb-danger-critical { animation: cb-shake 0.35s infinite; }
-.cb-killfeed { position: absolute; top: 12px; right: 12px; display: flex; flex-direction: column; gap: 6px; align-items: flex-end; max-width: 45%; }
+.cb-killfeed { position: absolute; top: var(--cb-safe-t); right: var(--cb-safe-r); display: flex; flex-direction: column; gap: 6px; align-items: flex-end; max-width: 45%; }
 .cb-kill { background: rgba(43, 33, 64, 0.8); color: #fff; padding: 6px 12px; border-radius: 10px; font-size: 15px; animation: cb-pop 200ms ease-out; }
 .cb-kill.cb-me { background: rgba(255, 90, 95, 0.9); }
-.cb-modehud { position: absolute; top: 12px; left: 12px; min-width: 160px; background: rgba(255, 250, 240, 0.9); border: 3px solid var(--cb-ink);
+/* Raw modeHud extras, only with ?debug=hud. */
+.cb-modehud { position: absolute; top: 40%; left: var(--cb-safe-l); min-width: 160px; max-width: 40%; background: rgba(255, 250, 240, 0.9); border: 3px solid var(--cb-ink);
   border-radius: 14px; padding: 8px 12px; font-size: 14px; }
 .cb-modehud:empty { display: none; }
 .cb-modehud dl { margin: 0; display: grid; grid-template-columns: auto auto; gap: 2px 12px; }
@@ -130,7 +172,7 @@ export const CSS = `
   border: 4px solid var(--cb-ink); border-radius: 14px; padding: 10px 18px; box-shadow: var(--cb-shadow); }
 
 /* Results / match end */
-.cb-results .cb-card { width: 460px; }
+.cb-results .cb-card { width: min(460px, 100%); }
 .cb-placements { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; }
 .cb-placement { display: grid; grid-template-columns: 52px 1fr auto auto; gap: 10px; align-items: center; padding: 6px 12px;
   border: 3px solid var(--cb-ink); border-radius: 12px; background: #fff; }
@@ -152,12 +194,103 @@ export const CSS = `
 @keyframes cb-pop { from { transform: scale(0.6); opacity: 0; } to { transform: scale(1); opacity: 1; } }
 @keyframes cb-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
 @keyframes cb-shake { 0%, 100% { transform: translate(0, 0); } 25% { transform: translate(-2px, 1px); } 75% { transform: translate(2px, -1px); } }
+@keyframes cb-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
 
+/* ───── Small screens (U-5). Targets: 375x667 portrait, 667x375 landscape. ─────
+   Rules: no fixed width wider than the screen (cards use max-width:100%, and the podium uses vw),
+   cards scroll inside themselves when the screen is short, body text stays >= 12px and inputs 16px (no iOS zoom). */
 @media (max-width: 600px) {
-  .cb-title { font-size: 30px; }
+  .cb-title { font-size: 28px; -webkit-text-stroke-width: 1.5px; }
+  .cb-subtitle { font-size: 18px; }
+  .cb-card { padding: 14px 16px; }
   .cb-lobby { justify-content: center; }
+  .cb-lobby .cb-card { width: 100%; max-width: 420px; }
+  .cb-vote { gap: 10px; }
+  .cb-vote-timer { font-size: 40px; }
+  .cb-vote-cards { flex-direction: column; flex-wrap: nowrap; align-items: stretch; width: 100%; max-width: 420px; gap: 10px; }
+  .cb-mode-card { width: 100%; min-height: 0; padding: 10px 14px; gap: 4px; }
+  .cb-mode-name { font-size: 19px; }
   .cb-hud-kb-value { font-size: 52px; }
-  .cb-mode-card { width: 100%; min-height: 0; }
+  .cb-hud-top { max-width: 56%; }
+  .cb-scoreboard { max-width: 42%; }
+  .cb-announce { font-size: 30px; }
+  .cb-step { width: min(120px, 27vw); }
+  .cb-placement { grid-template-columns: 40px minmax(0, 1fr) auto auto; gap: 6px; padding: 4px 8px; }
+}
+@media (max-height: 500px) {
+  .cb-title { font-size: 24px; margin-bottom: 6px; text-shadow: 0 3px 0 var(--cb-ink); }
+  .cb-subtitle { font-size: 16px; margin-bottom: 6px; }
+  .cb-card { padding: 10px 16px; border-width: 3px; }
+  .cb-field { margin-bottom: 8px; }
+  .cb-input { font-size: 16px; padding: 6px 10px; }
+  .cb-btn { padding: 6px 14px; font-size: 16px; }
+  .cb-lobby .cb-card { width: min(340px, 50%); }
+  .cb-players { gap: 3px; margin-bottom: 8px; }
+  .cb-player { padding: 3px 8px; }
+  .cb-ready-btn { font-size: 18px; }
+  .cb-vote { gap: 6px; }
+  .cb-vote-timer { font-size: 32px; }
+  .cb-vote-cards { flex-direction: row; flex-wrap: wrap; width: 100%; gap: 10px; }
+  .cb-mode-card { width: auto; flex: 1 1 160px; max-width: 240px; min-height: 0; padding: 10px 12px; gap: 4px; }
+  .cb-mode-name { font-size: 18px; }
+  .cb-mode-desc { font-size: 12px; }
+  .cb-hud-timer { font-size: 32px; }
+  .cb-hud-kb-value { font-size: 44px; }
+  .cb-hud-countdown { top: 22%; font-size: 80px; }
+  .cb-announcer { top: 18%; }
+  .cb-announce { font-size: 26px; }
+  .cb-podium { margin: 4px 0 8px; }
+  .cb-step-1 .cb-step-block { height: 70px; }
+  .cb-step-2 .cb-step-block { height: 52px; }
+  .cb-step-3 .cb-step-block { height: 40px; }
+  .cb-step .cb-crown { font-size: 28px; }
+  .cb-placement { padding: 3px 10px; }
+}
+
+/* ───── Touch layout (U-5) ─────
+   ui.ts puts .cb-layout-touch on the UI container while <html> has .cb-touch (set by client-app).
+   The touch controls own two zones: bottom-left (joystick) and bottom-right (buttons), each
+   --cb-touch-zone-w x --cb-touch-zone-h (40% x 45%). Rules:
+   1. Persistent in-round UI lives in .cb-hud-band, a grid clipped to the top 55% (bottom: zone height):
+      knockback top-left, mode/timer/status/highlight/hazard top-centre, killfeed top-right,
+      scoreboard under the knockback (landscape) or centred under the top row (portrait).
+   2. Only short, transient, centred text (countdown, announcements) may sit lower, and only in the
+      free middle column between the zones. None of it takes pointer events.
+   3. The lobby panel (players can brawl in the lobby) is also kept in the top 55%. */
+.cb-layout-touch .cb-hud-band {
+  display: grid; position: absolute;
+  top: var(--cb-safe-t); left: var(--cb-safe-l); right: var(--cb-safe-r); bottom: var(--cb-touch-zone-h);
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-areas: "kb centre feed" "board centre feed" "debug centre feed";
+  column-gap: 8px; row-gap: 6px; align-items: start; overflow: hidden;
+}
+.cb-layout-touch .cb-hud-band > * { position: static; transform: none; inset: auto; }
+.cb-layout-touch .cb-hud-kb { grid-area: kb; justify-self: start; }
+.cb-layout-touch .cb-hud-top { grid-area: centre; max-width: min(44vw, 360px); }
+.cb-layout-touch .cb-killfeed { grid-area: feed; justify-self: end; max-width: 100%; max-height: 100%; overflow: hidden; }
+.cb-layout-touch .cb-scoreboard { grid-area: board; justify-self: start; width: min(220px, 100%); max-width: 100%; }
+.cb-layout-touch .cb-modehud { grid-area: debug; justify-self: start; max-width: 100%; max-height: 100%; overflow: hidden; }
+.cb-layout-touch .cb-hud-kb-label { font-size: 11px; }
+.cb-layout-touch .cb-hud-kb-value { font-size: 36px; -webkit-text-stroke-width: 2px; text-shadow: 0 3px 0 var(--cb-ink); }
+.cb-layout-touch .cb-hud-mode { font-size: 13px; }
+.cb-layout-touch .cb-hud-timer { font-size: 32px; }
+.cb-layout-touch .cb-hud-status { font-size: 15px; }
+.cb-layout-touch .cb-hud-highlight { font-size: 13px; }
+.cb-layout-touch .cb-kill { font-size: 12px; padding: 3px 8px; }
+.cb-layout-touch .cb-hud-countdown { top: 20%; font-size: 80px; }
+.cb-layout-touch .cb-announcer { top: 22%; }
+.cb-layout-touch .cb-announce { font-size: 24px; padding: 0 8px; }
+.cb-layout-touch .cb-toast-error { bottom: auto; top: var(--cb-safe-t); max-width: calc(100% - 24px); }
+.cb-layout-touch .cb-lobby { align-items: flex-start; padding-bottom: var(--cb-touch-zone-h); }
+.cb-layout-touch .cb-lobby .cb-card { padding: 10px 14px; }
+@media (orientation: portrait) {
+  .cb-layout-touch .cb-hud-band {
+    grid-template-areas: "kb centre feed" "board board board" "debug debug debug";
+  }
+  .cb-layout-touch .cb-hud-top { max-width: 42vw; }
+  .cb-layout-touch .cb-hud-kb-value { font-size: 30px; }
+  .cb-layout-touch .cb-scoreboard { justify-self: center; width: min(260px, 100%); }
 }
 @media (prefers-reduced-motion: reduce) {
   .cb-ui *, .cb-ui *::before, .cb-ui *::after { animation: none !important; transition: none !important; }

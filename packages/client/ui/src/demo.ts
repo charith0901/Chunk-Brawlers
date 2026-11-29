@@ -8,6 +8,7 @@
  */
 import type { LobbyPlayer, ServerMsg, ServerMsgOf } from "@cb/shared";
 import { fakeLobby, fakeSnapshots } from "@cb/shared/mocks";
+import { MOCK_HUD, MOCK_HUD_MODES } from "./mockHud.js";
 import { createUI, type UI, type UIOptions } from "./ui.js";
 
 export interface DemoOptions {
@@ -29,7 +30,7 @@ export interface Demo {
 }
 
 const ME = "p1";
-const MODES = ["last-block-standing", "king-of-the-hill", "dig-down"];
+const MODES: readonly string[] = MOCK_HUD_MODES;
 const STREAM_MS = 50;
 
 export function runDemo(root: HTMLElement, options: DemoOptions = {}): Demo {
@@ -64,9 +65,20 @@ export function runDemo(root: HTMLElement, options: DemoOptions = {}): Demo {
     ui.handleServerMsg(msg);
   }
 
+  const pending = new Set<ReturnType<typeof setTimeout>>();
+  function setTimeoutTracked(fn: () => void, ms: number): void {
+    const id = setTimeout(() => {
+      pending.delete(id);
+      fn();
+    }, ms);
+    pending.add(id);
+  }
+
   function stopStream(): void {
     if (stream !== undefined) clearInterval(stream);
     stream = undefined;
+    for (const id of pending) clearTimeout(id);
+    pending.clear();
   }
 
   function setPhase(phase: ServerMsgOf<"lobby">["phase"], extra: Partial<ServerMsgOf<"lobby">> = {}): void {
@@ -97,39 +109,51 @@ export function runDemo(root: HTMLElement, options: DemoOptions = {}): Demo {
         for (const k of Object.keys(tally)) delete tally[k];
         myVote = undefined;
         setPhase("voting");
-        send({ t: "voteOptions", modeIds: MODES, endsAt: now() + stepMs });
+        send({ t: "voteOptions", modeIds: [...MODES], endsAt: now() + stepMs });
         let n = 0;
         stopStream();
         stream = setInterval(() => {
-          const id = MODES[n++ % 3]!;
+          const id = MODES[n++ % MODES.length]!;
           tally[id] = (tally[id] ?? 0) + 1;
           send({ t: "voteTally", votes: { ...tally } });
           if (n >= 5) stopStream();
         }, Math.max(100, stepMs / 6));
       },
     },
-    {
-      name: "round (HUD)",
+    // One HUD step per Phase 4 mode HUD shape (U-4), so each can be checked in a browser.
+    ...MOCK_HUD_MODES.map((modeId, k) => ({
+      name: `round (HUD: ${modeId})`,
       run: () => {
-        setPhase("round", { round: Math.min(lobby.round + 1, lobby.totalRounds) });
+        // Same round number for all four HUD steps: they stand in for one round.
+        if (k === 0) setPhase("round", { round: Math.min(lobby.round + 1, lobby.totalRounds) });
         const t = now();
-        send({ t: "roundStart", modeId: MODES[0]!, islandId: "sample", startsAt: t + 1500, endsAt: t + 1500 + 90_000 });
+        const lead = k === 0 ? 1500 : 0;
+        send({ t: "roundStart", modeId, islandId: "sample", startsAt: t + lead, endsAt: t + lead + 90_000 });
         const snaps = fakeSnapshots(4);
         const victims = ["p0", "p2", "p3"];
+        const hud = MOCK_HUD[modeId];
         let i = 0;
+        let meteor = 0;
         stopStream();
+        send({ t: "modeHud", data: hud(0) });
         stream = setInterval(() => {
           send(snaps.next().value!);
           i++;
-          if (i % 20 === 0) send({ t: "modeHud", data: { blocksLeft: 400 - i, alive: 4 - Math.floor(i / 40), leaderId: "p2" } });
+          if (i % 4 === 0) send({ t: "modeHud", data: hud(i) });
           if (i % 30 === 15) {
             const victim = victims[Math.floor(i / 30) % victims.length] ?? "p0";
             send({ t: "event", event: { kind: "knockout", victimId: victim, byId: ME, cause: i % 60 === 15 ? "punch" : "thrown" } });
           }
-          if (i === 40) send({ t: "event", event: { kind: "announce", text: "The island is crumbling!" } });
+          if (modeId === "meteor-shower" && i % 20 === 5) {
+            const id = ++meteor;
+            const at = now() + 1_200;
+            send({ t: "event", event: { kind: "hazardWarning", id, hazard: "meteor", pos: [id % 7, 10, id % 5], radius: 2, impactAt: at } });
+            setTimeoutTracked(() => send({ t: "event", event: { kind: "hazardImpact", id, hazard: "meteor", pos: [id % 7, 10, id % 5], radius: 2 } }), 1_200);
+          }
+          if (i === 40 && k === 0) send({ t: "event", event: { kind: "announce", text: "The island is crumbling!" } });
         }, STREAM_MS);
       },
-    },
+    })),
     {
       name: "results",
       run: () => {
