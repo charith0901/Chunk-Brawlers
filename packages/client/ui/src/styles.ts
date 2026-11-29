@@ -164,6 +164,46 @@ export const CSS = `
 .cb-modehud dd { margin: 0; text-align: right; }
 .cb-modehud dd dl { grid-column: 1 / -1; }
 
+/* U-6 team scoreboard: top of the top-centre stack, replaces the per-player board. --cb-team is set inline. */
+.cb-teamboard { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.cb-team-row { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+.cb-team { --cb-team: var(--cb-sky); display: flex; flex-direction: column; align-items: center; min-width: 84px;
+  padding: 4px 14px 6px; border: 4px solid var(--cb-ink); border-radius: 16px; background: var(--cb-team);
+  box-shadow: 0 5px 0 rgba(43, 33, 64, 0.35); color: #fff; }
+.cb-team.cb-me { outline: 4px solid #fff; outline-offset: -8px; }
+.cb-team-name { font-size: 14px; text-transform: uppercase; letter-spacing: 1px; -webkit-text-stroke: 1px var(--cb-ink);
+  max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cb-team-score { font-size: 48px; line-height: 1; font-variant-numeric: tabular-nums; -webkit-text-stroke: 2px var(--cb-ink);
+  text-shadow: 0 4px 0 var(--cb-ink); }
+.cb-team-target { font-size: 12px; color: #fff; -webkit-text-stroke: 1px var(--cb-ink); text-transform: uppercase; }
+.cb-team-badge { --cb-team: var(--cb-sky); font-size: 13px; padding: 1px 10px; border-radius: 999px; border: 3px solid var(--cb-ink);
+  background: var(--cb-paper); }
+.cb-team-badge-name { color: var(--cb-team); -webkit-text-stroke: 0.5px var(--cb-ink); }
+.cb-kill-name { font-weight: 900; }
+
+/* U-6 inventory: chunky block counter under the knockback %. */
+.cb-hud-inv { margin-top: 6px; }
+.cb-hud-inv-row { display: flex; align-items: center; gap: 6px; }
+.cb-block-icon { width: 30px; height: 30px; flex: none; border: 3px solid var(--cb-ink); border-radius: 5px;
+  background: linear-gradient(#7bd94b 0 35%, #b07a4a 35% 100%); box-shadow: inset -4px -4px 0 rgba(0, 0, 0, 0.18), 0 3px 0 var(--cb-ink); }
+.cb-hud-inv-x { font-size: 18px; color: #fff; -webkit-text-stroke: 1px var(--cb-ink); }
+.cb-hud-inv-count { font-size: 40px; line-height: 1; color: #fff; font-variant-numeric: tabular-nums;
+  -webkit-text-stroke: 2px var(--cb-ink); text-shadow: 0 4px 0 var(--cb-ink); }
+.cb-hud-inv.cb-empty .cb-hud-inv-count { color: var(--cb-tnt); }
+.cb-hud-inv.cb-empty .cb-block-icon { opacity: 0.45; }
+.cb-hud-inv.cb-pulse .cb-hud-inv-row { animation: cb-bump 260ms ease-out; }
+.cb-hud-inv-hint { font-size: 12px; color: #fff; -webkit-text-stroke: 0.5px var(--cb-ink); text-shadow: 0 1px 0 var(--cb-ink); }
+
+/* U-6 fuse countdown (Hot Potato). */
+.cb-fuse { display: flex; flex-direction: column; align-items: center; line-height: 1; }
+.cb-fuse-label { font-size: 13px; letter-spacing: 2px; color: #fff; -webkit-text-stroke: 1px var(--cb-ink); }
+.cb-fuse-value { font-size: 64px; color: var(--cb-sun); font-variant-numeric: tabular-nums; -webkit-text-stroke: 3px var(--cb-ink);
+  text-shadow: 0 5px 0 var(--cb-ink); }
+.cb-fuse.cb-urgent .cb-fuse-value { color: var(--cb-tnt); animation: cb-shake 0.25s infinite; }
+.cb-fuse.cb-me .cb-fuse-value { font-size: 80px; }
+.cb-hud-highlight.cb-loud { font-size: 20px; background: var(--cb-tnt); color: #fff; white-space: normal;
+  -webkit-text-stroke: 0.5px var(--cb-ink); animation: cb-pulse 0.6s ease-in-out infinite; }
+
 /* Announcements: always on top of every screen. */
 .cb-announcer { position: absolute; top: 22%; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .cb-announce { font-size: 40px; color: #fff; text-align: center; padding: 0 16px; -webkit-text-stroke: 2px var(--cb-ink);
@@ -195,6 +235,7 @@ export const CSS = `
 @keyframes cb-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
 @keyframes cb-shake { 0%, 100% { transform: translate(0, 0); } 25% { transform: translate(-2px, 1px); } 75% { transform: translate(2px, -1px); } }
 @keyframes cb-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
+@keyframes cb-bump { 0% { transform: scale(1); } 40% { transform: scale(1.3); } 100% { transform: scale(1); } }
 
 /* ───── Small screens (U-5). Targets: 375x667 portrait, 667x375 landscape. ─────
    Rules: no fixed width wider than the screen (cards use max-width:100%, and the podium uses vw),
@@ -278,6 +319,14 @@ export const CSS = `
 .cb-layout-touch .cb-hud-status { font-size: 15px; }
 .cb-layout-touch .cb-hud-highlight { font-size: 13px; }
 .cb-layout-touch .cb-kill { font-size: 12px; padding: 3px 8px; }
+.cb-layout-touch .cb-team { min-width: 0; padding: 2px 8px 4px; border-width: 3px; }
+.cb-layout-touch .cb-team-name { font-size: 11px; }
+.cb-layout-touch .cb-team-score { font-size: 30px; }
+.cb-layout-touch .cb-fuse-value { font-size: 44px; }
+.cb-layout-touch .cb-fuse.cb-me .cb-fuse-value { font-size: 52px; }
+.cb-layout-touch .cb-hud-highlight.cb-loud { font-size: 15px; }
+.cb-layout-touch .cb-block-icon { width: 22px; height: 22px; }
+.cb-layout-touch .cb-hud-inv-count { font-size: 26px; }
 .cb-layout-touch .cb-hud-countdown { top: 20%; font-size: 80px; }
 .cb-layout-touch .cb-announcer { top: 22%; }
 .cb-layout-touch .cb-announce { font-size: 24px; padding: 0 8px; }

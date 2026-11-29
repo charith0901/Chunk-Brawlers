@@ -19,7 +19,9 @@ describe("runDemo", () => {
       vi.advanceTimersByTime(1000);
       seen.push(demo.ui.screen);
     }
-    expect(seen).toEqual(["join", "lobby", "lobby", "vote", "hud", "hud", "hud", "hud", "results", "matchEnd", "join"]);
+    expect(seen).toEqual([
+      "join", "lobby", "lobby", "vote", "hud", "hud", "hud", "hud", "hud", "hud", "hud", "results", "matchEnd", "join",
+    ]);
     demo.stop();
     expect(root.children).toHaveLength(0);
     expect(vi.getTimerCount()).toBe(0);
@@ -36,13 +38,13 @@ describe("runDemo", () => {
     demo.stop();
   });
 
-  it("cycles the four Phase 4 mode HUD shapes", () => {
+  it("cycles the seven Phase 4 mode HUD shapes", () => {
     const root = document.createElement("div");
     const demo = runDemo(root, { autoAdvance: false, ui: { storage: null } });
     while (demo.ui.screen !== "hud") demo.next();
     const q = (sel: string) => root.querySelector<HTMLElement>(sel)!;
     const seen: string[] = [];
-    for (let k = 0; k < 4; k++) {
+    for (let k = 0; k < 7; k++) {
       vi.advanceTimersByTime(1_500);
       seen.push(demo.ui.state.round!.modeId);
       const board = q("[data-cb=scoreboard]");
@@ -60,9 +62,27 @@ describe("runDemo", () => {
         expect(hazard.hidden).toBe(false);
         expect(hazard.textContent).toContain("incoming!");
       }
+      if (k === 4) {
+        expect(q("[data-cb=fuse]").hidden).toBe(false);
+        expect(q("[data-cb=highlight]").textContent).toContain("Toast has the potato!");
+      }
+      if (k === 5) {
+        expect(board.hidden).toBe(true);
+        expect(q("[data-cb=teamboard]").hidden).toBe(false);
+        expect(q("[data-cb=my-team]").textContent).toBe("YOU: Blue");
+      }
+      if (k === 6) {
+        expect(q("[data-cb=inventory]").hidden).toBe(false);
+        expect(q("[data-cb=inventory-count]").textContent).toMatch(/^\d+$/);
+      }
+      if (k < 4 || k === 6) expect(q("[data-cb=fuse]").hidden).toBe(true);
+      if (k !== 5) expect(q("[data-cb=teamboard]").hidden).toBe(true);
+      if (k !== 6) expect(q("[data-cb=inventory]").hidden).toBe(true);
       demo.next();
     }
-    expect(seen).toEqual(["last-block-standing", "king-of-the-hill", "dig-down", "meteor-shower"]);
+    expect(seen).toEqual([
+      "last-block-standing", "king-of-the-hill", "dig-down", "meteor-shower", "hot-potato", "bridge-rush", "builder-panic",
+    ]);
     expect(demo.ui.screen).toBe("results");
     demo.stop();
     expect(vi.getTimerCount()).toBe(0);
