@@ -7,9 +7,13 @@
  *   friends: client.join(ROOM_NAME, { code: "ABCD" }) (or joinOrCreate with a code)
  * Every joiner except the first must present the room's code, so a codeless
  * joinOrCreate cannot drop a stranger into a private room.
+ *
+ * N-6: joins are also refused when the room is locked or full (settings.maxPlayers). onAuth throws a
+ * ServerError(ErrorCode.AUTH_FAILED = 525, "Room is locked" | "Room is full"); @colyseus/sdk rejects
+ * create/join with a ServerError carrying that code and message.
  */
-import { Room, type Client, type Delayed } from "@colyseus/core";
-import { MVP_MAX_PLAYERS, TICK_MS, type IWorld, type IslandJson } from "@cb/shared";
+import { CloseCode, ErrorCode, Room, ServerError, type Client, type Delayed } from "@colyseus/core";
+import { MAX_PLAYERS, TICK_MS, type IWorld, type IslandJson } from "@cb/shared";
 import { makeSampleIsland } from "@cb/shared/mocks";
 import { Match, type OutMsg } from "./Match.js";
 import { RoomCodeRegistry } from "./roomCode.js";
@@ -67,7 +71,8 @@ function isDeps(v: unknown): v is BrawlRoomDeps {
 }
 
 export class BrawlRoom extends Room<{ metadata: { code: string } }> {
-  override maxClients = MVP_MAX_PLAYERS;
+  /** Hard cap; the host's settings.maxPlayers (≤ this) is enforced in onAuth. */
+  override maxClients = MAX_PLAYERS;
   /** No Colyseus schema state: everything is explicit JSON messages. */
   override patchRate: number | null = null;
   /** Coarse flood guard (Colyseus disconnects above this). Inputs are limited far lower by Match. */
@@ -94,6 +99,10 @@ export class BrawlRoom extends Room<{ metadata: { code: string } }> {
         send(sessionId: string, msg: OutMsg) {
           clients.get(sessionId)?.send(msg.t, msg);
         },
+        kick(sessionId: string) {
+          // Close with CONSENTED: a bare close (1005) makes @colyseus/sdk try to reconnect. onLeave then runs the normal disconnect path.
+          clients.get(sessionId)?.leave(CloseCode.CONSENTED);
+        },
       },
     });
 
@@ -111,9 +120,16 @@ export class BrawlRoom extends Room<{ metadata: { code: string } }> {
     }, this.deps.loopIntervalMs);
   }
 
-  /** The first connection (the creator) may omit the code; everyone else must present it. */
+  /**
+   * The first connection (the creator) may omit the code and always gets in; everyone else must
+   * present it, and is refused while the room is locked or full.
+   */
   override onAuth(_client: Client, options: BrawlRoomJoinOptions | undefined): boolean {
-    return this.match.sessionCount === 0 || options?.code === this.code;
+    if (this.match.sessionCount === 0) return true;
+    if (options?.code !== this.code) return false;
+    const admit = this.match.canAdmit();
+    if (!admit.ok) throw new ServerError(ErrorCode.AUTH_FAILED, admit.message);
+    return true;
   }
 
   override onJoin(client: Client): void {

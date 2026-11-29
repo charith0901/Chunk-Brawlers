@@ -1,8 +1,8 @@
-import { beforeAll, describe, expect, it } from "vitest";
-import { BlockType, CRUMBLE_MS, TICK_MS, TICK_RATE, emptyInput, isWireSnapshot, unpackSnapshot, type ServerMsg, type ServerMsgOf } from "@cb/shared";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { BlockType, CRUMBLE_MS, ROUND_LENGTH_SCALE, TICK_MS, TICK_RATE, emptyInput, isWireSnapshot, unpackSnapshot, type ServerMsg, type ServerMsgOf } from "@cb/shared";
 import { initPhysics } from "@cb/gameplay";
 import { makeSampleIsland } from "@cb/shared/mocks";
-import { INPUT_RATE_LIMIT, Match } from "./Match.js";
+import { INPUT_RATE_LIMIT, JOIN_ERRORS, Match, type FlowSettings } from "./Match.js";
 import { StubWorld } from "./testing/StubWorld.js";
 import { diffWorlds, mirrorFromWorldInit } from "./testing/worldCompare.js";
 
@@ -184,5 +184,71 @@ describe("Match (pure)", () => {
     match.step();
     for (const m of ofType("a", "blockDelta").slice(-1)) mirrorA.applyDeltas(m.changes);
     expect(diffWorlds(island, match.world, mirrorA)).toEqual([]);
+  });
+});
+
+describe("Match room settings (N-6, pure)", () => {
+  it("applyFlowSettings calls flow.configure when present: on host changes and before start", () => {
+    const { match, join } = setup();
+    join("a");
+    join("b");
+    // Without configure (older MatchFlow) it is a no-op.
+    const flow = match.flow as unknown as { configure?: (s: FlowSettings) => void };
+    if (flow.configure === undefined) expect(match.applyFlowSettings()).toBe(false);
+    // Inject a fake.
+    const configure = vi.fn<(s: FlowSettings) => void>();
+    flow.configure = configure;
+    expect(match.applyFlowSettings()).toBe(true);
+    expect(configure).toHaveBeenLastCalledWith({ roundsPerMatch: 5, modePool: match.settings.modePool, selection: "vote", timeScale: 1 });
+
+    const pool = match.settings.modePool;
+    match.handleMessage("a", "roomSettings", { t: "roomSettings", settings: { rounds: 3, roundLength: "long", selection: "random", modePool: [pool[0]] } });
+    expect(configure).toHaveBeenLastCalledWith({ roundsPerMatch: 3, modePool: [pool[0]], selection: "random", timeScale: ROUND_LENGTH_SCALE.long });
+
+    configure.mockClear();
+    match.handleMessage("b", "roomSettings", { t: "roomSettings", settings: { rounds: 1 } }); // not the host
+    expect(configure).not.toHaveBeenCalled();
+    expect(match.stats.droppedUnauthorized).toBe(1);
+
+    match.handleMessage("a", "start", { t: "start" });
+    expect(configure).toHaveBeenCalledTimes(1);
+    expect(match.flow.phase).toBe("voting");
+  });
+
+  it("initial settings: overrides in MatchOptions, rounds seeded from flow.roundsPerMatch, lobby carries them", () => {
+    const inbox: ServerMsg[] = [];
+    const match = new Match({
+      roomCode: "ABCD",
+      island: makeSampleIsland(),
+      world: new StubWorld(),
+      flow: { roundsPerMatch: 3 },
+      settings: { maxPlayers: 4, locked: true },
+      sink: { send: (_s, m) => void (isWireSnapshot(m) || inbox.push(m)) },
+    });
+    expect(match.settings).toMatchObject({ rounds: 3, maxPlayers: 4, locked: true });
+    expect(match.canAdmit()).toEqual({ ok: true }); // the creator always gets in
+    match.connect("a");
+    match.handleMessage("a", "join", { t: "join", name: "A" });
+    expect(match.canAdmit()).toMatchObject({ ok: false, message: JOIN_ERRORS.locked });
+    const lobby = inbox.filter((m): m is ServerMsgOf<"lobby"> => m.t === "lobby").at(-1)!;
+    expect(lobby.settings).toMatchObject({ rounds: 3, maxPlayers: 4, locked: true });
+  });
+
+  it("kick without a transport kick disconnects directly; profile is refused mid-round", () => {
+    const { match, ofType, join } = setup();
+    join("a");
+    join("b");
+    match.handleMessage("a", "kick", { t: "kick", playerId: "p2" });
+    expect(ofType("b", "event").at(-1)!.event).toEqual({ kind: "announce", text: "You were kicked by the host" });
+    expect(match.playerCount).toBe(1);
+    expect(ofType("a", "lobby").at(-1)!.players.map((p) => p.id)).toEqual(["p1"]);
+
+    match.handleMessage("a", "profile", { t: "profile", name: " Ace ", skin: "4:halo" });
+    expect(ofType("a", "lobby").at(-1)!.players[0]).toMatchObject({ name: "Ace", skin: "4:halo" });
+    // Pretend a round is running.
+    Object.defineProperty(match.flow, "phase", { get: () => "round", configurable: true });
+    match.handleMessage("a", "profile", { t: "profile", name: "Nope" });
+    expect(match.playerStates()[0]!.name).toBe("Ace");
+    expect(match.stats.droppedUnauthorized).toBe(1);
   });
 });
