@@ -1,0 +1,326 @@
+import { describe, expect, it } from "vitest";
+import { MATCH, TICK_MS, type GameMode, type ModeContext, type ServerMsg, type ServerMsgOf } from "@cb/shared";
+import { makeSampleIsland } from "@cb/shared/mocks";
+import { DEFAULT_COUNTDOWN_MS, MatchFlow } from "./MatchFlow.js";
+import { LBS_ID, createLastBlockStanding } from "./modes/lastBlockStanding.js";
+import { MODE_REGISTRY, buildRegistry } from "./registry.js";
+import { FakeMatchHost } from "./testing.js";
+import type { FlowOutput, MatchFlowOptions } from "./types.js";
+
+const lobbyIsland = { ...makeSampleIsland(), id: "lobby" };
+
+/** A scripted mode: ends after `endAfterMs` with placements from `script()` (called at round end). */
+function scripted(id: string, script: () => string[], endAfterMs = 5_000): () => GameMode {
+  return () => ({
+    id,
+    name: `Mode ${id}`,
+    description: `desc ${id}`,
+    durationMs: 60_000,
+    island: () => ({ ...makeSampleIsland(), id: `isle-${id}` }),
+    setup: (ctx: ModeContext) => ctx.setHud({ mode: id }),
+    onTick: () => {},
+    onPlayerFell: (ctx: ModeContext, pid: string) => ctx.eliminate(pid),
+    isFinished: (ctx: ModeContext) => ctx.elapsed >= endAfterMs,
+    getPlacements: () => script(),
+  });
+}
+
+function harness(players: string[], opts: Partial<MatchFlowOptions> = {}) {
+  const host = new FakeMatchHost();
+  host.loadIsland(lobbyIsland);
+  for (const p of players) host.addPlayer(p);
+  let clock = 1_700_000_000_000;
+  const flow = new MatchFlow({ host, seed: 42, clock: () => clock, lobbyIsland, ...opts });
+  const log: FlowOutput[] = [];
+  const tick = (ms: number) => {
+    for (let t = 0; t < ms - 1e-9; t += TICK_MS) {
+      clock += TICK_MS;
+      flow.tick(TICK_MS);
+      log.push(...flow.drain());
+    }
+  };
+  const flush = () => log.push(...flow.drain());
+  const msgs = <T extends ServerMsg["t"]>(t: T): ServerMsgOf<T>[] =>
+    log.flatMap((o) => (o.kind === "broadcast" && o.msg.t === t ? [o.msg as ServerMsgOf<T>] : []));
+  /** Tick until the phase changes (bounded). */
+  const until = (phase: string, maxMs = 200_000) => {
+    let n = 0;
+    while (flow.phase !== phase && n < maxMs) {
+      tick(TICK_MS);
+      n += TICK_MS;
+    }
+    expect(flow.phase).toBe(phase);
+  };
+  return { host, flow, log, tick, flush, msgs, until, now: () => clock };
+}
+
+describe("M-1 MatchFlow: full match", () => {
+  it("plays 5 rounds with scripted votes, awards placement points, ends with standings, returns to lobby", () => {
+    const players = ["p1", "p2", "p3", "p4"];
+    // Round-by-round placements (best first).
+    const plan = [
+      ["p1", "p2", "p3", "p4"],
+      ["p2", "p1", "p4", "p3"],
+      ["p3", "p1", "p2", "p4"],
+      ["p1", "p4", "p2", "p3"],
+      ["p4", "p3", "p2", "p1"],
+    ];
+    let roundIdx = 0;
+    const registry = buildRegistry(
+      ["alpha", "beta", "gamma", "delta"].map((id) => scripted(id, () => plan[roundIdx]!)),
+    );
+    const h = harness(players, { registry });
+    const { flow } = h;
+
+    expect(flow.phase).toBe("lobby");
+    expect(flow.start()).toBe(true);
+    expect(flow.start()).toBe(false); // already running
+    h.flush();
+
+    const expected = new Map(players.map((p) => [p, 0]));
+    const played: string[] = [];
+    for (let r = 1; r <= MATCH.roundsPerMatch; r++) {
+      roundIdx = r - 1;
+      expect(flow.phase).toBe("voting");
+      expect(flow.round).toBe(r);
+      const opt = h.msgs("voteOptions")[r - 1]!;
+      expect(opt.modeIds).toHaveLength(MATCH.voteOptionCount);
+      expect(new Set(opt.modeIds).size).toBe(MATCH.voteOptionCount);
+      expect(opt.modes!.map((m) => m.id)).toEqual(opt.modeIds);
+      expect(opt.modes![0]!.name).toBe(`Mode ${opt.modeIds[0]}`);
+      expect(opt.modes![0]!.description).toBe(`desc ${opt.modeIds[0]}`);
+      expect(opt.endsAt).toBe(h.now() + MATCH.voteDurationMs);
+
+      // Scripted votes: three for option[1], one for option[0], plus junk.
+      const want = opt.modeIds[1]!;
+      expect(flow.vote("p1", want)).toBe(true);
+      expect(flow.vote("p2", opt.modeIds[0]!)).toBe(true);
+      expect(flow.vote("p2", want)).toBe(true); // changed mind
+      expect(flow.vote("p3", want)).toBe(true);
+      expect(flow.vote("p9", want)).toBe(false); // not a player
+      expect(flow.vote("p4", "nope")).toBe(false); // not offered
+      h.tick(1_000); // p4 never votes: the vote runs its full duration
+      expect(flow.phase).toBe("voting");
+      flow.vote("p4", opt.modeIds[0]!);
+      h.flush();
+      const tally = h.msgs("voteTally").at(-1)!;
+      expect(tally.votes[want]).toBe(3);
+      expect(tally.votes[opt.modeIds[0]!]).toBe(1);
+
+      h.until("countdown"); // everyone voted → resolves on the next tick
+      expect(flow.inputEnabled).toBe(false);
+      const rs = h.msgs("roundStart")[r - 1]!;
+      expect(rs.modeId).toBe(want);
+      expect(rs.modeName).toBe(`Mode ${want}`);
+      expect(rs.islandId).toBe(`isle-${want}`);
+      expect(rs.startsAt).toBe(h.now() + DEFAULT_COUNTDOWN_MS);
+      expect(rs.endsAt).toBe(rs.startsAt + 60_000);
+      expect(h.host.loads.at(-1)).toBe(`isle-${want}`);
+      expect(h.host.world.islandId).toBe(`isle-${want}`);
+      played.push(want);
+
+      h.until("round");
+      expect(flow.inputEnabled).toBe(true);
+      h.until("results");
+      const re = h.msgs("roundEnd")[r - 1]!;
+      expect(re.placements).toEqual(plan[r - 1]);
+      plan[r - 1]!.forEach((p, i) => {
+        expect(re.points[p]).toBe(MATCH.placementPoints[i]);
+        expected.set(p, expected.get(p)! + MATCH.placementPoints[i]!);
+      });
+      for (const p of players) expect(flow.pointsOf(p)).toBe(expected.get(p));
+      if (r < MATCH.roundsPerMatch) h.until("voting");
+    }
+
+    h.until("matchEnd");
+    const end = h.msgs("matchEnd");
+    expect(end).toHaveLength(1);
+    // p1: 10+7+7+10+3=37, p2: 7+10+5+5+5=32, p3: 5+3+10+3+7=28, p4: 3+5+3+7+10=28
+    expect(end[0]!.standings).toEqual([
+      { id: "p1", points: 37 },
+      { id: "p2", points: 32 },
+      { id: "p3", points: 28 },
+      { id: "p4", points: 28 },
+    ]);
+    expect(h.msgs("roundStart")).toHaveLength(5);
+    expect(played).toHaveLength(5);
+
+    h.until("lobby");
+    expect(flow.round).toBe(0);
+    expect(flow.pointsOf("p1")).toBe(0);
+    expect(h.host.world.islandId).toBe("lobby");
+    // Lobby rebroadcasts were requested at each phase change.
+    expect(h.log.filter((o) => o.kind === "lobby").length).toBeGreaterThanOrEqual(5 * 4 + 2);
+  });
+
+  it("the phase sequence of one round is voting → countdown → round → results", () => {
+    const h = harness(["p1", "p2"], { registry: buildRegistry([scripted("a", () => ["p1", "p2"])]), roundsPerMatch: 1 });
+    const seen: string[] = [h.flow.phase];
+    h.flow.start();
+    for (let i = 0; i < 2_000 && h.flow.phase !== "lobby"; i++) {
+      h.tick(TICK_MS);
+      if (seen.at(-1) !== h.flow.phase) seen.push(h.flow.phase);
+    }
+    expect(seen).toEqual(["lobby", "voting", "countdown", "round", "results", "matchEnd", "lobby"]);
+  });
+});
+
+describe("M-1 MatchFlow: voting", () => {
+  it("with only Last Block Standing registered, the vote offers just it", () => {
+    const h = harness(["p1", "p2"]);
+    expect(Object.keys(MODE_REGISTRY)).toEqual([LBS_ID]);
+    h.flow.start();
+    h.flush();
+    const opt = h.msgs("voteOptions")[0]!;
+    expect(opt.modeIds).toEqual([LBS_ID]);
+    expect(opt.modes).toEqual([{ id: LBS_ID, name: "Last Block Standing", description: expect.any(String) }]);
+    h.until("countdown"); // nobody voted: the only option wins on timeout
+    expect(h.msgs("roundStart")[0]).toMatchObject({ modeId: LBS_ID, modeName: "Last Block Standing", islandId: "sample" });
+  });
+
+  it("breaks ties with the seeded RNG (deterministic per seed, varies across seeds)", () => {
+    const registry = buildRegistry(["a", "b", "c"].map((id) => scripted(id, () => [])));
+    const pick = (seed: number) => {
+      const h = harness(["p1", "p2"], { registry, seed });
+      h.flow.start();
+      h.flush();
+      const ids = h.msgs("voteOptions")[0]!.modeIds;
+      h.flow.vote("p1", ids[0]!);
+      h.flow.vote("p2", ids[1]!); // 1–1 tie
+      h.until("countdown");
+      const chosen = h.msgs("roundStart")[0]!.modeId;
+      expect([ids[0], ids[1]]).toContain(chosen);
+      return `${ids.join(",")}→${chosen}`;
+    };
+    expect(pick(7)).toBe(pick(7));
+    const outcomes = new Set(Array.from({ length: 12 }, (_, i) => pick(i + 1).split("→")[1]));
+    expect(outcomes.size).toBeGreaterThan(1);
+  });
+
+  it("can't start with no players; a vote with zero votes still resolves", () => {
+    const h = harness([]);
+    expect(h.flow.start()).toBe(false);
+    h.host.addPlayer("p1");
+    h.flow.playerJoined("p1");
+    expect(h.flow.start()).toBe(true);
+    h.until("countdown");
+  });
+});
+
+describe("M-1 + M-2: Last Block Standing through MatchFlow", () => {
+  const fastLbs = () => createLastBlockStanding({ durationMs: 6_000, ringDelayMs: 1_000, ringEndMs: 5_000 });
+
+  it("ends at durationMs when several survive (timeout): survivors tie for first", () => {
+    const h = harness(["p1", "p2", "p3"], { registry: buildRegistry([fastLbs]), roundsPerMatch: 1 });
+    h.flow.start();
+    h.until("round");
+    h.tick(500);
+    h.flow.playerFell("p2", "p1");
+    h.until("results");
+    expect(h.flow.context).toBeNull();
+    const re = h.msgs("roundEnd")[0]!;
+    expect(re.placements).toEqual(["p1", "p3", "p2"]);
+    expect(re.points).toEqual({ p1: 10, p3: 10, p2: 5 });
+    expect(h.host.players.get("p2")!.status).toBe("ghost");
+    // The ring crumbled the island and reported via modeHud.
+    const huds = h.msgs("modeHud");
+    expect(huds.some((m) => m.data.ringActive === true)).toBe(true);
+    expect(huds.at(-1)!.data.ringRadius).toBe(0);
+    expect(h.msgs("event").map((e) => e.event.kind)).toContain("announce");
+  });
+
+  it("ends as soon as one is left; the winner gets 10", () => {
+    const h = harness(["p1", "p2", "p3"], { registry: buildRegistry([fastLbs]), roundsPerMatch: 1 });
+    h.flow.start();
+    h.until("round");
+    h.flow.playerFell("p3");
+    h.tick(TICK_MS);
+    expect(h.flow.phase).toBe("round");
+    h.tick(1_000);
+    h.flow.playerFell("p1", "p2");
+    h.tick(TICK_MS);
+    expect(h.flow.phase).toBe("results");
+    expect(h.flow.lastPlacements).toEqual(["p2", "p1", "p3"]);
+    expect(h.flow.lastRoundPoints).toEqual({ p2: 10, p1: 7, p3: 5 });
+  });
+
+  it("a simultaneous fall with 0 alive ties the last players on points", () => {
+    const h = harness(["p1", "p2", "p3"], { registry: buildRegistry([fastLbs]), roundsPerMatch: 1 });
+    h.flow.start();
+    h.until("round");
+    h.flow.playerFell("p1");
+    h.tick(500);
+    h.flow.playerFell("p2");
+    h.flow.playerFell("p3"); // same tick
+    h.tick(TICK_MS);
+    expect(h.flow.phase).toBe("results");
+    const re = h.msgs("roundEnd")[0]!;
+    expect(re.placements).toEqual(["p2", "p3", "p1"]);
+    expect(re.points).toEqual({ p2: 10, p3: 10, p1: 5 });
+  });
+
+  it("falls outside a round respawn the player; inputs freeze only in the countdown", () => {
+    const h = harness(["p1", "p2"], { registry: buildRegistry([fastLbs]) });
+    h.flow.playerFell("p1"); // lobby brawl
+    expect(h.host.spawns.at(-1)!.id).toBe("p1");
+    expect(h.host.players.get("p1")!.status).toBe("alive");
+    h.flow.start();
+    h.until("countdown");
+    const n = h.host.spawns.length;
+    h.flow.playerFell("p2");
+    expect(h.host.spawns.length).toBe(n + 1);
+    h.until("round");
+    h.flow.playerFell("p2");
+    expect(h.host.players.get("p2")!.status).toBe("ghost");
+    expect(h.host.spawns.length).toBe(n + 1);
+  });
+});
+
+describe("M-1 MatchFlow: joins and leaves", () => {
+  it("mid-round joiners spectate and score nothing; leavers are dropped from placements", () => {
+    const h = harness(["p1", "p2", "p3"], {
+      registry: buildRegistry([() => createLastBlockStanding({ durationMs: 4_000, ringDelayMs: 1_000, ringEndMs: 3_000 })]),
+    });
+    h.flow.start();
+    h.until("round");
+    h.host.addPlayer("p4");
+    h.flow.playerJoined("p4");
+    expect(h.host.players.get("p4")!.status).toBe("spectating");
+    h.host.removePlayer("p3");
+    h.flow.playerLeft("p3");
+    h.until("results");
+    expect(h.flow.lastPlacements).toEqual(["p1", "p2"]);
+    expect(h.flow.pointsOf("p4")).toBe(0);
+    // Next round the joiner plays.
+    h.until("countdown");
+    expect(h.host.players.get("p4")!.status).toBe("alive");
+  });
+
+  it("joiners during the countdown play the round; everyone leaving resets to the lobby", () => {
+    const h = harness(["p1"], { registry: buildRegistry([scripted("a", () => ["p2", "p1"])]) });
+    h.flow.start();
+    h.until("countdown");
+    h.host.addPlayer("p2");
+    h.flow.playerJoined("p2");
+    h.until("results");
+    expect(h.flow.lastRoundPoints).toEqual({ p2: 10, p1: 7 });
+    h.host.removePlayer("p1");
+    h.flow.playerLeft("p1");
+    h.host.removePlayer("p2");
+    h.flow.playerLeft("p2");
+    expect(h.flow.phase).toBe("lobby");
+    expect(h.flow.round).toBe(0);
+  });
+
+  it("is deterministic for a given seed", () => {
+    const run = () => {
+      const h = harness(["p1", "p2", "p3"], { registry: buildRegistry([() => createLastBlockStanding({ durationMs: 3_000, ringDelayMs: 500, ringEndMs: 2_500 })]) });
+      h.flow.start();
+      h.until("round");
+      h.flow.playerFell("p2");
+      h.until("matchEnd", 500_000);
+      return JSON.stringify(h.log) + JSON.stringify(h.host.spawns);
+    };
+    expect(run()).toBe(run());
+  });
+});
