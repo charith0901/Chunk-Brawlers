@@ -68,7 +68,7 @@ Batch 1 (parallel, no new mechanics; contracts: `ModeHudData`/`ModeVisuals` in s
 | R-5 | Mode visuals from `ModeVisuals` (ring, zone, goal portal) + hazard warnings/impacts | Rendering | P4 contracts | visible in demo with mock modeHud/events | todo |
 | R-6 | Island themes (grass/ice/candy/lava/junkyard palettes + sky/sea tint) | Rendering | — | theme switches on worldInit | todo |
 | R-7 | Thrown blocks in flight (`thrown`/`projectileEnd` arcs) | Rendering | — | arc matches gravity; ends on projectileEnd | todo |
-| I-3 | Mobile touch controls: joystick, Jump/Punch/Grab/Dive buttons, drag-to-look, auto-follow yaw | Input | — | touch tests; frames pass isClientMsg | todo |
+| I-3 | Mobile touch controls: joystick, Jump/Punch/Grab/Dive buttons, drag-to-look, auto-follow yaw | Input | — | touch tests; frames pass isClientMsg | done |
 | U-4 | Mode HUD from `ModeHudData` (status line, mini scoreboard, highlight); hide `visuals`; tidy LBS panel | UI | P4 contracts | renders mock data for each new mode | todo |
 | U-5 | Mobile layout (small screens, safe areas, no overlap with touch buttons) | UI | I-3 (layout zones) | readable at 375×667 | todo |
 | A-2 | Wire touch input, `modeHud` → renderer visuals, mode registry in vote | Architect | batch 1 | 3 modes playable in browser | todo |
