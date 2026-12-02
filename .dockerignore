@@ -1,0 +1,12 @@
+**/node_modules
+**/dist
+**/.vite
+**/coverage
+**/*.log
+.git
+.claude
+.env
+.env.*
+docs
+graphify-out
+fly.toml

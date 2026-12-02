@@ -6,7 +6,8 @@
  *   input sampler (30 Hz) ──▶ send {t:"input"} + predict locally
  *   rAF ──▶ renderer.setLocalPlayer(predicted) + setLook + frame
  *
- * Server URL: ws://<page host>:2567 by default, or ?server=ws://host:port.
+ * Server URL: ?server=ws://host:port if given; otherwise the page's own origin when it is served on the
+ * default port (production: the server hosts the built client, e.g. on Fly.io), else ws://<page host>:2567 (dev).
  */
 import { Client, type Room } from "@colyseus/sdk";
 import {
@@ -38,6 +39,7 @@ function serverUrl(): string {
   const fromQuery = new URLSearchParams(location.search).get("server");
   if (fromQuery) return fromQuery;
   const proto = location.protocol === "https:" ? "wss" : "ws";
+  if (location.hostname && location.port === "") return `${proto}://${location.host}`;
   return `${proto}://${location.hostname || "localhost"}:${SERVER_PORT}`;
 }
 

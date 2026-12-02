@@ -1,0 +1,15 @@
+# Render Blueprint: the same single container as Fly (Dockerfile serves the client + Colyseus on one port).
+# Matches live in memory, so keep exactly one instance.
+services:
+  - type: web
+    name: chunk-brawlers
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /__healthcheck
+    numInstances: 1
+    envVars:
+      - key: PORT
+        value: "8080"

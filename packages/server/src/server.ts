@@ -9,6 +9,7 @@ import { ROOM_NAME, SERVER_PORT } from "@cb/shared";
 import { initPhysics } from "@cb/gameplay";
 import { BrawlRoom, defaultRoomDeps, type BrawlRoomDeps } from "./BrawlRoom.js";
 import { RoomCodeRegistry } from "./roomCode.js";
+import { createStaticHttpServer } from "./staticFiles.js";
 
 export interface BrawlServerOptions extends Partial<Omit<BrawlRoomDeps, "codes">> {
   /** Port to listen on. 0 = pick a free port. Default SERVER_PORT. */
@@ -20,6 +21,8 @@ export interface BrawlServerOptions extends Partial<Omit<BrawlRoomDeps, "codes">
   greet?: boolean;
   /** Install SIGINT/SIGTERM handlers (main.ts only). Default false. */
   handleSignals?: boolean;
+  /** Serve the built client from this directory on the same port (production). */
+  staticDir?: string;
 }
 
 export interface BrawlServer {
@@ -30,12 +33,12 @@ export interface BrawlServer {
 }
 
 export async function startBrawlServer(opts: BrawlServerOptions = {}): Promise<BrawlServer> {
-  const { port = SERVER_PORT, host, codeSeed = Date.now() >>> 0, greet = false, handleSignals = false, ...depOverrides } = opts;
+  const { port = SERVER_PORT, host, codeSeed = Date.now() >>> 0, greet = false, handleSignals = false, staticDir, ...depOverrides } = opts;
   await initPhysics(); // Rapier WASM, needed by every Match's Sim
   const deps = defaultRoomDeps({ ...depOverrides, codes: new RoomCodeRegistry(codeSeed) });
 
   const server = new Server({
-    transport: new WebSocketTransport(),
+    transport: new WebSocketTransport(staticDir ? { server: createStaticHttpServer(staticDir) } : {}),
     greet,
     gracefullyShutdown: handleSignals,
   });
